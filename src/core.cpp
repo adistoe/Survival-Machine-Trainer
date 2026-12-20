@@ -435,13 +435,38 @@ static bool IsUniqueDef(Il2CppObject* def) {
     return ok && r && *(bool*)il2cpp_object_unbox(r);
 }
 
+// Inventare, die dem lokalen Spieler gehoeren (eigenes Inventar, eigene Truhe). Fuer diese
+// werden die lokalen Funktionen benutzt: Die Netzwerk-Varianten schicken die Aenderung sonst
+// auch an Mitspieler, deren Spiel sie in ihr eigenes Inventar eintraegt.
+#include <unordered_set>
+static std::unordered_set<Il2CppObject*> g_localInvs;
+static bool IsLocalColl(Il2CppObject* coll) {
+    Il2CppObject* inv = CallByName(coll, "get_Inventory");
+    return inv && g_localInvs.count(inv);
+}
+
+static Il2CppObject* CreateItemFor(Il2CppObject* def) {
+    const MethodInfo* m = A.manager ? FindMethodPrefix(A.manager, "CreateItem", {"ItemDefinition"}) : nullptr;
+    if (!m) { g_lastError = "CreateItem nicht gefunden"; return nullptr; }
+    bool ok; return CallPrefix(m, nullptr, {def}, &ok);
+}
+
+static bool LocalAdd(Il2CppObject* coll, Il2CppObject* item, int amount) {
+    const MethodInfo* m = FindMethodPrefix(il2cpp_object_get_class(coll), "AddItemLocally", {"Item", "Int32"});
+    if (!m) { g_lastError = "AddItemLocally(Item, Int32) nicht gefunden"; return false; }
+    int32_t a = amount; bool ok;
+    Call(m, coll, {item, &a}, &ok);
+    return ok;
+}
+
 // Erhoeht die Menge eines vorhandenen Items. Liefert die tatsaechlich hinzugefuegte Menge.
 static int NetAddItem(Il2CppObject* coll, Il2CppObject* item, int amount) {
     Il2CppObject* def = CallByName(item, "get_ItemDefinition");
     int before = def ? CollAmountOfDef(coll, def) : -1;
     Il2CppClass* k = il2cpp_object_get_class(coll);
     bool ok = false;
-    if (const MethodInfo* m = FindMethodPrefix(k, "AddItemNetworked", {"Item", "Int32"})) {
+    if (IsLocalColl(coll)) ok = LocalAdd(coll, item, amount);
+    else if (const MethodInfo* m = FindMethodPrefix(k, "AddItemNetworked", {"Item", "Int32"})) {
         int32_t a = amount;
         Call(m, coll, {item, &a}, &ok);
     } else { g_lastError = "AddItemNetworked(Item, Int32) nicht gefunden"; return 0; }
@@ -452,8 +477,9 @@ static int NetAddItem(Il2CppObject* coll, Il2CppObject* item, int amount) {
 
 static int NetRemoveItem(Il2CppObject* coll, Il2CppObject* item, int amount) {
     Il2CppClass* k = il2cpp_object_get_class(coll);
-    const MethodInfo* m = FindMethodPrefix(k, "RemoveItemNetworked", {"Item", "Int32"});
-    if (!m) { g_lastError = "RemoveItemNetworked(Item, Int32) nicht gefunden"; return 0; }
+    const char* fn = IsLocalColl(coll) ? "RemoveItemLocally" : "RemoveItemNetworked";
+    const MethodInfo* m = FindMethodPrefix(k, fn, {"Item", "Int32"});
+    if (!m) { g_lastError = std::string(fn) + "(Item, Int32) nicht gefunden"; return 0; }
     int32_t a = amount;
     bool ok; Il2CppObject* r = Call(m, coll, {item, &a}, &ok);
     return ok ? ItemInfoAmount(r) : 0;
@@ -473,6 +499,16 @@ static float DefaultDurability(Il2CppObject* def) {
 static int NetAddNew(Il2CppObject* coll, Il2CppObject* def, int amount) {
     Il2CppClass* k = il2cpp_object_get_class(coll);
     int before = CollAmountOfDef(coll, def);
+    if (IsLocalColl(coll)) {
+        bool unique = IsUniqueDef(def);
+        int loops = unique ? std::min(amount, 200) : 1;
+        for (int i = 0; i < loops; i++) {
+            Il2CppObject* item = CreateItemFor(def);
+            if (!item || !LocalAdd(coll, item, unique ? 1 : amount)) break;
+        }
+        int after = CollAmountOfDef(coll, def);
+        return (before >= 0 && after >= 0) ? std::max(0, after - before) : 0;
+    }
     if (!IsUniqueDef(def)) {
         if (const MethodInfo* m = FindMethodPrefix(k, "AddItemNetworked", {"ItemDefinition", "Int32"})) {
             int32_t a = amount; bool ok;
@@ -708,6 +744,8 @@ static std::wstring MT_LoadInventories() {
     if (!InitApi(err)) return W(err);
     g_colls.clear();
     auto roles = CollectRoles();
+    g_localInvs.clear();
+    for (auto& r : roles) if (r.second.first <= 1) g_localInvs.insert(r.first);
     struct Tmp { int prio; CollEntry e; };
     std::vector<Tmp> tmp;
     for (Il2CppObject* inv : FindSceneObjects(A.inventory)) {
