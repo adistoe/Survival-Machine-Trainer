@@ -583,17 +583,31 @@ static BOOL CALLBACK FindGameWnd(HWND h, LPARAM lp) {
 // ---------------------------------------------------------------- Oberflaeche
 enum {
     ID_COLLS = 100, ID_ITEMS, ID_REFRESH, ID_AMOUNT, ID_SETAMOUNT, ID_DELETE,
-    ID_SEARCH, ID_DEFS, ID_ADDAMOUNT, ID_ADD, ID_STATUS
+    ID_SEARCH, ID_DEFS, ID_ADDAMOUNT, ID_ADD, ID_STATUS, ID_COLLSEARCH
 };
-static HWND g_wnd, hColls, hItems, hAmount, hSearch, hDefs, hAddAmount, hStatus;
-static std::vector<int> g_defView;   // Indizes in g_defs, die der Filter zeigt
+static HWND g_wnd, hColls, hCollSearch, hItems, hAmount, hSearch, hDefs, hAddAmount, hStatus;
+static std::vector<int> g_defView;    // Indizes in g_defs, die der Filter zeigt
+static std::vector<int> g_collView;   // Indizes in g_colls, die der Filter zeigt
 static HFONT g_font;
 
 static void SetStatus(const std::wstring& s) { SetWindowTextW(hStatus, s.c_str()); }
 
+static std::wstring Lower(std::wstring s) { for (auto& ch : s) ch = towlower(ch); return s; }
+
+static std::wstring SearchText(HWND edit) {
+    wchar_t q[128]; GetWindowTextW(edit, q, 128);
+    return Lower(q);
+}
+
 static void FillColls() {
+    std::wstring q = SearchText(hCollSearch);
     SendMessageW(hColls, LB_RESETCONTENT, 0, 0);
-    for (auto& c : g_colls) SendMessageW(hColls, LB_ADDSTRING, 0, (LPARAM)c.label.c_str());
+    g_collView.clear();
+    for (size_t i = 0; i < g_colls.size(); i++) {
+        if (!q.empty() && Lower(g_colls[i].label).find(q) == std::wstring::npos) continue;
+        g_collView.push_back((int)i);
+        SendMessageW(hColls, LB_ADDSTRING, 0, (LPARAM)g_colls[i].label.c_str());
+    }
 }
 
 static void FillItems() {
@@ -608,21 +622,20 @@ static void FillItems() {
 }
 
 static void FillDefs() {
-    wchar_t q[128]; GetWindowTextW(hSearch, q, 128);
-    std::wstring ql = q; for (auto& ch : ql) ch = towlower(ch);
+    std::wstring q = SearchText(hSearch);
     SendMessageW(hDefs, LB_RESETCONTENT, 0, 0);
     g_defView.clear();
     for (size_t i = 0; i < g_defs.size(); i++) {
-        std::wstring nl = g_defs[i].name; for (auto& ch : nl) ch = towlower(ch);
-        if (!ql.empty() && nl.find(ql) == std::wstring::npos) continue;
+        const std::wstring& label = g_defs[i].name;
+        if (!q.empty() && Lower(label).find(q) == std::wstring::npos) continue;
         g_defView.push_back((int)i);
-        SendMessageW(hDefs, LB_ADDSTRING, 0, (LPARAM)g_defs[i].name.c_str());
+        SendMessageW(hDefs, LB_ADDSTRING, 0, (LPARAM)label.c_str());
     }
 }
 
 static int SelColl() {
     int i = (int)SendMessageW(hColls, LB_GETCURSEL, 0, 0);
-    return (i >= 0 && i < (int)g_colls.size()) ? i : -1;
+    return (i >= 0 && i < (int)g_collView.size()) ? g_collView[i] : -1;
 }
 static int SelStack() {
     int i = ListView_GetNextItem(hItems, -1, LVNI_SELECTED);
@@ -667,27 +680,29 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_CREATE: {
         g_wnd = h;
-        MakeCtl(L"STATIC", L"Inventare und Lager:", 0, 10, 10, 300, 18, 0);
-        hColls = MakeCtl(L"LISTBOX", L"", WS_BORDER | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, 10, 30, 300, 430, ID_COLLS);
-        MakeCtl(L"BUTTON", L"Aktualisieren", BS_PUSHBUTTON, 10, 468, 120, 28, ID_REFRESH);
+        MakeCtl(L"STATIC", L"Inventare und Lager (suchen):", 0, 10, 10, 300, 18, 0);
+        hCollSearch = MakeCtl(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, 10, 30, 300, 24, ID_COLLSEARCH);
+        hColls = MakeCtl(L"LISTBOX", L"", WS_BORDER | WS_VSCROLL | WS_HSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_TABSTOP, 10, 60, 300, 400, ID_COLLS);
+        SendMessageW(hColls, LB_SETHORIZONTALEXTENT, 700, 0);
+        MakeCtl(L"BUTTON", L"Aktualisieren", BS_PUSHBUTTON | WS_TABSTOP, 10, 468, 120, 28, ID_REFRESH);
 
         MakeCtl(L"STATIC", L"Items:", 0, 320, 10, 340, 18, 0);
-        hItems = MakeCtl(WC_LISTVIEWW, L"", WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS, 320, 30, 360, 390, ID_ITEMS);
+        hItems = MakeCtl(WC_LISTVIEWW, L"", WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_TABSTOP, 320, 30, 360, 390, ID_ITEMS);
         ListView_SetExtendedListViewStyle(hItems, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
         LVCOLUMNW col{}; col.mask = LVCF_TEXT | LVCF_WIDTH;
         col.pszText = (LPWSTR)L"Item"; col.cx = 250; ListView_InsertColumn(hItems, 0, &col);
         col.pszText = (LPWSTR)L"Anzahl"; col.cx = 85; ListView_InsertColumn(hItems, 1, &col);
         MakeCtl(L"STATIC", L"Neue Anzahl:", 0, 320, 432, 80, 18, 0);
-        hAmount = MakeCtl(L"EDIT", L"", WS_BORDER | ES_NUMBER, 400, 428, 80, 24, ID_AMOUNT);
-        MakeCtl(L"BUTTON", L"Anzahl setzen", BS_PUSHBUTTON, 488, 426, 100, 28, ID_SETAMOUNT);
-        MakeCtl(L"BUTTON", L"L\u00F6schen", BS_PUSHBUTTON, 596, 426, 84, 28, ID_DELETE);
+        hAmount = MakeCtl(L"EDIT", L"", WS_BORDER | ES_NUMBER | WS_TABSTOP, 400, 428, 80, 24, ID_AMOUNT);
+        MakeCtl(L"BUTTON", L"Anzahl setzen", BS_PUSHBUTTON | WS_TABSTOP, 488, 426, 100, 28, ID_SETAMOUNT);
+        MakeCtl(L"BUTTON", L"L\u00F6schen", BS_PUSHBUTTON | WS_TABSTOP, 596, 426, 84, 28, ID_DELETE);
 
         MakeCtl(L"STATIC", L"Item hinzuf\u00FCgen (suchen):", 0, 690, 10, 240, 18, 0);
-        hSearch = MakeCtl(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL, 690, 30, 240, 24, ID_SEARCH);
-        hDefs = MakeCtl(L"LISTBOX", L"", WS_BORDER | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, 690, 60, 240, 360, ID_DEFS);
+        hSearch = MakeCtl(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, 690, 30, 240, 24, ID_SEARCH);
+        hDefs = MakeCtl(L"LISTBOX", L"", WS_BORDER | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_TABSTOP, 690, 60, 240, 360, ID_DEFS);
         MakeCtl(L"STATIC", L"Anzahl:", 0, 690, 432, 50, 18, 0);
-        hAddAmount = MakeCtl(L"EDIT", L"1", WS_BORDER | ES_NUMBER, 740, 428, 70, 24, ID_ADDAMOUNT);
-        MakeCtl(L"BUTTON", L"Hinzuf\u00FCgen", BS_PUSHBUTTON, 818, 426, 112, 28, ID_ADD);
+        hAddAmount = MakeCtl(L"EDIT", L"1", WS_BORDER | ES_NUMBER | WS_TABSTOP, 740, 428, 70, 24, ID_ADDAMOUNT);
+        MakeCtl(L"BUTTON", L"Hinzuf\u00FCgen", BS_PUSHBUTTON | WS_TABSTOP, 818, 426, 112, 28, ID_ADD);
 
         hStatus = MakeCtl(L"STATIC", L"", SS_LEFT, 140, 474, 790, 36, ID_STATUS);
         PostMessageW(h, WM_COMMAND, ID_REFRESH, 0);
@@ -705,6 +720,7 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         int id = LOWORD(wp), code = HIWORD(wp);
         if (id == ID_REFRESH) { Refresh(); return 0; }
         if (id == ID_COLLS && code == LBN_SELCHANGE) { ReloadStacks(); SetStatus(L""); return 0; }
+        if (id == ID_COLLSEARCH && code == EN_CHANGE) { FillColls(); g_stacks.clear(); FillItems(); return 0; }
         if (id == ID_SEARCH && code == EN_CHANGE) { FillDefs(); return 0; }
         if (id == ID_SETAMOUNT || id == ID_DELETE) {
             int c = SelColl(), s = SelStack();

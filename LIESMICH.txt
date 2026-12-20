@@ -8,6 +8,7 @@ Was er kann
 - Die Anzahl eines Items ändern (0 = löschen)
 - Items löschen
 - Beliebige Items hinzufügen (mit Suche nach dem internen Item-Namen)
+- Suche in der Liste der Inventare und Lager
 
 Am Spielordner wird nichts verändert. Der Editor wird erst zur Laufzeit in das
 laufende Spiel geladen, genau wie bei Wand. Nach dem Beenden des Spiels ist er weg.
