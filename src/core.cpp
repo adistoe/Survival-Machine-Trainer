@@ -586,6 +586,29 @@ static std::wstring AttributeValue(Il2CppObject* def, const std::wstring& attr) 
     return L"";
 }
 
+// Sprache der Namen: 0 = wie im Spiel, 1 = Deutsch, 2 = Englisch
+static int g_lang = 0;
+static Il2CppObject* g_localeOverride = nullptr;
+static bool g_localeLogged = false;
+
+static Il2CppObject* FindLocale(const char* prefix) {
+    Il2CppClass* lsc = FindClass("UnityEngine.Localization.Settings", "LocalizationSettings");
+    const MethodInfo* gal = lsc ? FindMethod(lsc, "get_AvailableLocales", 0) : nullptr;
+    bool ok; Il2CppObject* prov = gal ? Call(gal, nullptr, {}, &ok) : nullptr;
+    if (!prov) { Log("Sprachen: AvailableLocales nicht gefunden"); return nullptr; }
+    std::string all;
+    Il2CppObject* hit = nullptr;
+    for (Il2CppObject* loc : ListItems(CallByName(prov, "get_Locales"))) {
+        Il2CppObject* idb = CallByName(loc, "get_Identifier", {}, &ok);
+        const MethodInfo* gc = idb ? FindMethod(il2cpp_object_get_class(idb), "get_Code", 0) : nullptr;
+        std::string code = gc ? Narrow(StrW((Il2CppString*)Call(gc, il2cpp_object_unbox(idb), {}))) : "";
+        all += code + " ";
+        if (!hit && Lower8(code).rfind(prefix, 0) == 0) hit = loc;
+    }
+    if (!g_localeLogged) { g_localeLogged = true; Log("Sprachen im Spiel: %s", all.c_str()); }
+    return hit;
+}
+
 static std::wstring Translate(Il2CppObject* def, const std::wstring& id) {
     InitLocalization();
     if (!L.ok) return L"";
@@ -602,6 +625,9 @@ static std::wstring Translate(Il2CppObject* def, const std::wstring& id) {
     std::vector<uint8_t> tr = L.tableRef;
     Call(L.lsCtor, ls, {tr.data(), il2cpp_object_unbox(entry)}, &ok);
     if (!ok) { if (++L.fails > 15 && L.hits == 0) L.ok = false; return L""; }
+    if (g_lang != 0 && g_localeOverride)
+        if (const MethodInfo* so = FindMethodPrefix(L.locStringClass, "set_LocaleOverride", {"Locale"}))
+            Call(so, ls, {g_localeOverride});
     Il2CppObject* s = Call(L.lsGet, ls, {}, &ok);
     std::wstring res = ok ? StrW((Il2CppString*)s) : L"";
     if (!ok && ++L.fails > 15 && L.hits == 0) { L.ok = false; Log("Lokalisierung abgeschaltet (nur Fehler)"); }
@@ -729,6 +755,17 @@ static std::wstring MT_LoadInventories() {
     if (g_colls.empty())
         return L"Keine Inventare gefunden. Lade zuerst einen Spielstand und klicke dann auf \u201EAktualisieren\u201C.";
     return std::to_wstring(g_colls.size()) + L" Inventare/Lager und " + std::to_wstring(g_defs.size()) + L" Item-Typen gefunden. \u2605 = Spieler und Lager.";
+}
+
+static std::wstring MT_SetLanguage(int lang) {
+    g_lang = lang;
+    g_localeOverride = lang == 1 ? FindLocale("de") : lang == 2 ? FindLocale("en") : nullptr;
+    g_nameCache.clear();
+    g_defs.clear();
+    std::wstring r = MT_LoadInventories();
+    if (lang != 0 && !g_localeOverride) return L"Diese Sprache wurde im Spiel nicht gefunden. " + r;
+    if (!L.ok) return L"\u00DCbersetzungen nicht verf\u00FCgbar (Details in SMTrainer.log), Namen werden aus der ID gebildet.";
+    return r;
 }
 
 static std::wstring MT_LoadStacks(Il2CppObject* coll) {
@@ -1082,7 +1119,7 @@ static bool RunOnMain(std::function<void()> fn, UINT timeoutMs = 15000) {
 // ---------------------------------------------------------------- Oberflaeche
 enum {
     ID_COLLS = 100, ID_ITEMS, ID_REFRESH, ID_AMOUNT, ID_SETAMOUNT, ID_DELETE,
-    ID_SEARCH, ID_DEFS, ID_ADDAMOUNT, ID_ADD, ID_STATUS, ID_COLLSEARCH, ID_DIAG, ID_RELOAD, ID_FIND, ID_REPAIR, ID_REPAIRALL
+    ID_SEARCH, ID_DEFS, ID_ADDAMOUNT, ID_ADD, ID_STATUS, ID_COLLSEARCH, ID_DIAG, ID_RELOAD, ID_FIND, ID_REPAIR, ID_REPAIRALL, ID_LANG
 };
 static HWND g_wnd, hColls, hCollSearch, hItems, hAmount, hSearch, hDefs, hAddAmount, hStatus;
 static std::vector<int> g_defView;    // Indizes in g_defs, die der Filter zeigt
@@ -1204,7 +1241,15 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         MakeCtl(L"BUTTON", L"Diagnose", BS_PUSHBUTTON | WS_TABSTOP, 114, 468, 84, 28, ID_DIAG);
         MakeCtl(L"BUTTON", L"Neu laden", BS_PUSHBUTTON | WS_TABSTOP, 202, 468, 90, 28, ID_RELOAD);
 
-        MakeCtl(L"STATIC", L"Items:", 0, 320, 10, 440, 18, 0);
+        MakeCtl(L"STATIC", L"Items:", 0, 320, 10, 200, 18, 0);
+        MakeCtl(L"STATIC", L"Namen:", 0, 580, 10, 50, 18, 0);
+        {
+            HWND cb = MakeCtl(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 630, 5, 130, 200, ID_LANG);
+            SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)L"Wie im Spiel");
+            SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)L"Deutsch");
+            SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)L"English");
+            SendMessageW(cb, CB_SETCURSEL, 0, 0);
+        }
         hItems = MakeCtl(WC_LISTVIEWW, L"", WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_TABSTOP, 320, 30, 440, 358, ID_ITEMS);
         ListView_SetExtendedListViewStyle(hItems, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
         LVCOLUMNW col{}; col.mask = LVCF_TEXT | LVCF_WIDTH;
@@ -1270,6 +1315,16 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 if (!RunOnMain([&] { res = MT_Delete(coll, st); })) res = L"Spiel antwortet nicht.";
             }
             ReloadStacks(s);
+            SetStatus(res);
+            return 0;
+        }
+        if (id == ID_LANG && code == CBN_SELCHANGE) {
+            int lang = (int)SendMessageW((HWND)lp, CB_GETCURSEL, 0, 0);
+            SetStatus(L"Lade Namen \u2026");
+            std::wstring res;
+            if (!RunOnMain([&] { res = MT_SetLanguage(lang); }, 60000)) res = L"Spiel antwortet nicht.";
+            g_findActive = false;
+            FillColls(); FillDefs(); g_stacks.clear(); FillItems();
             SetStatus(res);
             return 0;
         }
