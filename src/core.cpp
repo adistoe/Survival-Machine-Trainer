@@ -708,37 +708,37 @@ static void DumpClass(Il2CppClass* k) {
 static int CountStacks(Il2CppObject* coll) { return (int)CollectionStacks(coll).size(); }
 
 // Gibt die Instanz-Felder eines Objekts mit ihren aktuellen Werten aus.
+// Nur echte Objekt-Referenzen werden verfolgt (keine Rohzeiger, keine Structs).
 static void DumpFields(Il2CppObject* obj, const char* indent) {
     for (Il2CppClass* k = il2cpp_object_get_class(obj); k; k = il2cpp_class_get_parent(k)) {
         const char* kn = il2cpp_class_get_name(k);
         if (!kn || !strcmp(kn, "Object") || !strcmp(kn, "MonoBehaviour") || !strcmp(kn, "Behaviour") || !strcmp(kn, "Component") ||
-            !strcmp(kn, "ScriptableObject")) break;
+            !strcmp(kn, "ScriptableObject") || !strcmp(kn, "NetworkBehaviour") || !strcmp(kn, "SimulationBehaviour")) break;
         void* it = nullptr;
         while (void* f = il2cpp_class_get_fields(k, &it)) {
             if (il2cpp_field_get_flags(f) & 0x10) continue;
             const Il2CppType* t = il2cpp_field_get_type(f);
-            Il2CppClass* fk = il2cpp_class_from_type(t);
+            int tt = il2cpp_type_get_type(t);
             uint8_t* addr = (uint8_t*)obj + il2cpp_field_get_offset(f);
             std::string tn = TypeName(t);
             const char* fn = il2cpp_field_get_name(f);
-            if (fk && il2cpp_class_is_valuetype(fk)) {
-                const char* n = il2cpp_class_get_name(fk);
-                if (!strcmp(n, "Int32")) D("%s%s %s = %d", indent, tn.c_str(), fn, *(int32_t*)addr);
-                else if (!strcmp(n, "Boolean")) D("%s%s %s = %s", indent, tn.c_str(), fn, *(bool*)addr ? "true" : "false");
-                else if (!strcmp(n, "Single")) D("%s%s %s = %g", indent, tn.c_str(), fn, *(float*)addr);
-                else D("%s%s %s (struct)", indent, tn.c_str(), fn);
-            } else {
-                Il2CppObject* v = *(Il2CppObject**)addr;
-                if (!v) { D("%s%s %s = null", indent, tn.c_str(), fn); continue; }
-                Il2CppClass* vk = il2cpp_object_get_class(v);
-                std::string extra;
-                if (A.itemCollection && il2cpp_class_is_assignable_from(A.itemCollection, vk))
-                    extra = " -> ItemCollection \"" + Narrow(StrW((Il2CppString*)CallByName(v, "get_Name"))) +
-                            "\" mit " + std::to_string(CountStacks(v)) + " Stapeln";
-                else if (!strcmp(il2cpp_class_get_name(vk), "String"))
-                    extra = " = \"" + Narrow(StrW((Il2CppString*)v)) + "\"";
-                D("%s%s %s = <%s>%s", indent, tn.c_str(), fn, ClassName(vk).c_str(), extra.c_str());
-            }
+            Il2CppClass* fk = il2cpp_class_from_type(t);
+            bool isRef = tt == 0x12 || tt == 0x0e || tt == 0x1d || tt == 0x14 || tt == 0x1c ||
+                         (tt == 0x15 && fk && !il2cpp_class_is_valuetype(fk));
+            if (tt == 0x08) { D("%s%s %s = %d", indent, tn.c_str(), fn, *(int32_t*)addr); continue; }
+            if (tt == 0x09) { D("%s%s %s = %u", indent, tn.c_str(), fn, *(uint32_t*)addr); continue; }
+            if (tt == 0x02) { D("%s%s %s = %s", indent, tn.c_str(), fn, *(bool*)addr ? "true" : "false"); continue; }
+            if (tt == 0x0c) { D("%s%s %s = %g", indent, tn.c_str(), fn, *(float*)addr); continue; }
+            if (!isRef) { D("%s%s %s (nicht gelesen)", indent, tn.c_str(), fn); continue; }
+            Il2CppObject* v = *(Il2CppObject**)addr;
+            if (!v) { D("%s%s %s = null", indent, tn.c_str(), fn); continue; }
+            Il2CppClass* vk = il2cpp_object_get_class(v);
+            std::string extra;
+            if (tt == 0x0e) extra = " = \"" + Narrow(StrW((Il2CppString*)v)) + "\"";
+            else if (A.itemCollection && il2cpp_class_is_assignable_from(A.itemCollection, vk))
+                extra = " -> ItemCollection \"" + Narrow(StrW((Il2CppString*)CallByName(v, "get_Name"))) +
+                        "\" mit " + std::to_string(CountStacks(v)) + " Stapeln";
+            D("%s%s %s = <%s>%s", indent, tn.c_str(), fn, ClassName(vk).c_str(), extra.c_str());
         }
     }
 }
@@ -752,38 +752,16 @@ static std::wstring MT_Diagnose() {
     g_diag = _wfopen(path, L"w");
     if (!g_diag) return L"Diagnose-Datei konnte nicht geschrieben werden.";
 
-    D("\n=== Klassen ===");
-    size_t count = 0;
-    const Il2CppAssembly** asms = il2cpp_domain_get_assemblies(il2cpp_domain_get(), &count);
-    for (size_t a = 0; a < count; a++) {
-        const Il2CppImage* img = il2cpp_assembly_get_image(asms[a]);
-        const char* iname = il2cpp_image_get_name(img);
-        if (!iname) continue;
-        bool game = strstr(iname, "Assembly-CSharp") != nullptr;
-        bool uis = strstr(iname, "UltimateInventorySystem") != nullptr;
-        if (!game && !uis) continue;
-        D("\n##### %s", iname);
-        size_t n = il2cpp_image_get_class_count(img);
-        for (size_t i = 0; i < n; i++) {
-            Il2CppClass* k = il2cpp_image_get_class(img, i);
-            const char* kn = il2cpp_class_get_name(k);
-            if (!kn || kn[0] == '<' || strchr(kn, '`')) continue;   // generische Vorlagen nicht anfassen (Absturzgefahr)
-            bool want = NameHasAny(kn, {"Inventory", "ItemCollection", "Storage", "Chest", "Toolbar", "ToolBar",
-                                        "ItemStack", "Snapshot", "PlayerData", "Localiz", "ItemDefinition"});
-            if (uis) want = want && NameHasAny(kn, {"Inventory", "ItemCollection", "ItemStack", "ItemDefinition", "Localiz", "InventorySystemManager"});
-            if (!strcmp(kn, "InventorySystemManager")) want = true;
-            // Auch verschachtelte Klassen in generischen Vorlagen sind selbst generisch: ueberspringen.
-            bool generic = false;
-            for (Il2CppClass* o = k; o && !generic; o = il2cpp_class_get_declaring_type(o))
-                generic = il2cpp_class_is_generic(o) || strchr(il2cpp_class_get_name(o), '`');
-            if (want && !generic) DumpClass(k);
-        }
-    }
-
     D("\n=== Laufzeit: Inventare ===");
 
     Il2CppClass* compK = A.component;
+    auto roles = CollectRoles();
+    D("%zu Inventare mit Rolle gefunden", roles.size());
     for (Il2CppObject* inv : FindSceneObjects(A.inventory)) {
+        auto role = roles.find(inv);
+        if (role == roles.end()) continue;   // Maschinen usw. auslassen
+        D("\nROLLE: %s (HasInputAuthority=%s, HasStateAuthority=%s)", Narrow(role->second.second).c_str(),
+          BoolCall(inv, "get_HasInputAuthority") ? "true" : "false", BoolCall(inv, "get_HasStateAuthority") ? "true" : "false");
         Il2CppObject* go = CallByName(inv, "get_gameObject");
         D("\nINVENTAR %s auf GameObject \"%s\"", ClassName(il2cpp_object_get_class(inv)).c_str(), Narrow(UnityName(go)).c_str());
         if (go && A.gameObject && compK) {
@@ -818,6 +796,34 @@ static std::wstring MT_Diagnose() {
         if (shown++ >= 3) break;
         D("\nDEFINITION %s (%s)", Narrow(d.id).c_str(), ClassName(il2cpp_object_get_class(d.def)).c_str());
         DumpFields(d.def, "    ");
+    }
+
+    D("\n=== Klassen ===");
+    size_t count = 0;
+    const Il2CppAssembly** asms = il2cpp_domain_get_assemblies(il2cpp_domain_get(), &count);
+    for (size_t a = 0; a < count; a++) {
+        const Il2CppImage* img = il2cpp_assembly_get_image(asms[a]);
+        const char* iname = il2cpp_image_get_name(img);
+        if (!iname) continue;
+        bool game = strstr(iname, "Assembly-CSharp") != nullptr;
+        bool uis = strstr(iname, "UltimateInventorySystem") != nullptr;
+        if (!game && !uis) continue;
+        D("\n##### %s", iname);
+        size_t n = il2cpp_image_get_class_count(img);
+        for (size_t i = 0; i < n; i++) {
+            Il2CppClass* k = il2cpp_image_get_class(img, i);
+            const char* kn = il2cpp_class_get_name(k);
+            if (!kn || kn[0] == '<' || strchr(kn, '`')) continue;   // generische Vorlagen nicht anfassen (Absturzgefahr)
+            bool want = NameHasAny(kn, {"Inventory", "ItemCollection", "Storage", "Chest", "Toolbar", "ToolBar",
+                                        "ItemStack", "Snapshot", "PlayerData", "Localiz", "ItemDefinition"});
+            if (uis) want = want && NameHasAny(kn, {"Inventory", "ItemCollection", "ItemStack", "ItemDefinition", "Localiz", "InventorySystemManager"});
+            if (!strcmp(kn, "InventorySystemManager")) want = true;
+            // Auch verschachtelte Klassen in generischen Vorlagen sind selbst generisch: ueberspringen.
+            bool generic = false;
+            for (Il2CppClass* o = k; o && !generic; o = il2cpp_class_get_declaring_type(o))
+                generic = il2cpp_class_is_generic(o) || strchr(il2cpp_class_get_name(o), '`');
+            if (want && !generic) DumpClass(k);
+        }
     }
 
     fclose(g_diag); g_diag = nullptr;
