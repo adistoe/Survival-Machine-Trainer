@@ -504,8 +504,9 @@ static int NetAddNew(Il2CppObject* coll, Il2CppObject* def, int amount) {
 }
 
 static bool BoolCall(Il2CppObject* obj, const char* m);
+static std::string Lower8(std::string s) { for (auto& c : s) c = (char)tolower((unsigned char)c); return s; }
 static float GetDur(Il2CppObject* item);
-static float MaxDur(Il2CppObject* def);
+static float MaxDurFor(Il2CppObject* item, Il2CppObject* def);
 
 // ---------------------------------------------------------------- Anzeigenamen
 // Das Spiel uebersetzt Item-Namen ueber Unity Localization (LocalizeItemView). Wir lesen
@@ -739,7 +740,7 @@ static std::wstring MT_LoadStacks(Il2CppObject* coll) {
         StackEntry e{s, L"", L"", StackAmount(s)};
         ItemNames(item, e.name, e.id);
         Il2CppObject* def = CallByName(item, "get_ItemDefinition");
-        if (def && IsUniqueDef(def)) { e.dur = GetDur(item); e.maxDur = MaxDur(def); }
+        if (def && IsUniqueDef(def)) { e.dur = GetDur(item); e.maxDur = MaxDurFor(item, def); }
         g_stacks.push_back(e);
     }
     std::sort(g_stacks.begin(), g_stacks.end(), [](const StackEntry& a, const StackEntry& b) {
@@ -785,34 +786,65 @@ static float GetDur(Il2CppObject* item) {
     return (ok && r) ? *(float*)il2cpp_object_unbox(r) : -1;
 }
 
-// Maximaler Zustand: zuerst ueber InventoryProcessor.HasMaxHealth die Skala bestimmen (1 oder 100),
-// sonst den Zustand des Standard-Items der Definition nehmen.
-static float g_durScale = 0;
-static float MaxDur(Il2CppObject* def) {
-    if (g_durScale == 0) {
-        g_durScale = -1;
-        if (Il2CppClass* ip = FindClass("", "InventoryProcessor"))
-            if (const MethodInfo* hm = FindMethodPrefix(ip, "HasMaxHealth", {"Single"})) {
-                float one = 1.0f, hundred = 100.0f;
-                bool ok1, ok2;
-                Il2CppObject* r1 = Call(hm, nullptr, {&one}, &ok1);
-                Il2CppObject* r2 = Call(hm, nullptr, {&hundred}, &ok2);
-                bool b1 = ok1 && r1 && *(bool*)il2cpp_object_unbox(r1);
-                bool b2 = ok2 && r2 && *(bool*)il2cpp_object_unbox(r2);
-                g_durScale = b1 ? 1.0f : (b2 ? 100.0f : -1);
-                Log("Haltbarkeit: Skala %g", g_durScale);
-            }
+// Maximaler Zustand: jedes Item hat sein eigenes Maximum (z.B. 300). Gesucht wird
+// 1) ein Attribut wie "MaxDurability" am Item bzw. an der Definition,
+// 2) sonst der Zustand eines neuen Exemplars (Standard-Item der Definition).
+static bool AttrNumber(Il2CppObject* v, float& out) {
+    if (!v) return false;
+    const char* n = il2cpp_class_get_name(il2cpp_object_get_class(v));
+    void* d = il2cpp_object_unbox(v);
+    if (!strcmp(n, "Single")) { out = *(float*)d; return true; }
+    if (!strcmp(n, "Int32")) { out = (float)*(int32_t*)d; return true; }
+    if (!strcmp(n, "UInt32")) { out = (float)*(uint32_t*)d; return true; }
+    if (!strcmp(n, "Double")) { out = (float)*(double*)d; return true; }
+    return false;
+}
+
+static std::vector<Il2CppObject*> AttributeList(Il2CppObject* obj) {
+    if (!obj) return {};
+    const MethodInfo* m = FindMethod(il2cpp_object_get_class(obj), "GetAttributeList", 0);
+    bool ok; Il2CppObject* r = m ? Call(m, obj, {}, &ok) : nullptr;
+    return ListItems(r);
+}
+
+
+static int g_attrLogged = 0;
+static void LogAttributes(Il2CppObject* item, const char* label) {
+    std::string out;
+    for (Il2CppObject* a : AttributeList(item)) {
+        std::string n = Narrow(StrW((Il2CppString*)CallByName(a, "get_Name")));
+        bool ok; Il2CppObject* v = CallByName(a, "GetValueAsObject", {}, &ok);
+        float f; std::string val = AttrNumber(v, f) ? std::to_string(f) :
+            (v ? "<" + std::string(il2cpp_class_get_name(il2cpp_object_get_class(v))) + ">" : "null");
+        out += n + "=" + val + "; ";
     }
-    if (g_durScale > 0) return g_durScale;
-    return DefaultDurability(def);
+    Log("Attribute %s: %s", label, out.c_str());
+}
+
+static float MaxDurFor(Il2CppObject* item, Il2CppObject* def) {
+    for (Il2CppObject* src : {item, def}) {
+        for (Il2CppObject* a : AttributeList(src)) {
+            std::string n = Lower8(Narrow(StrW((Il2CppString*)CallByName(a, "get_Name"))));
+            bool isMax = n.find("max") != std::string::npos &&
+                         (n.find("durab") != std::string::npos || n.find("health") != std::string::npos);
+            if (!isMax) continue;
+            bool ok; float f;
+            if (AttrNumber(CallByName(a, "GetValueAsObject", {}, &ok), f) && f > 0) return f;
+        }
+    }
+    Il2CppObject* defItem = def ? CallByName(def, "get_DefaultItem") : nullptr;
+    float d = defItem ? GetDur(defItem) : -1;
+    return d > 0 ? d : -1;
 }
 
 static bool RepairItem(Il2CppObject* coll, Il2CppObject* stack) {
     Il2CppObject* item = CallByName(stack, "get_Item");
     Il2CppObject* def = item ? CallByName(item, "get_ItemDefinition") : nullptr;
     if (!def || !IsUniqueDef(def)) return false;
-    float cur = GetDur(item), mx = MaxDur(def);
-    if (cur < 0 || mx <= 0 || cur >= mx) return false;
+    float cur = GetDur(item), mx = MaxDurFor(item, def);
+    if (g_attrLogged < 3) { g_attrLogged++; LogAttributes(item, Narrow(UnityName(def)).c_str()); Log("Zustand %g / Maximum %g", cur, mx); }
+    if (mx <= 0) { g_lastError = "Maximum f\xC3\xBCr dieses Item unbekannt (Details in SMTrainer.log)"; return false; }
+    if (cur < 0 || cur >= mx) return false;
     const MethodInfo* m = FindMethodPrefix(A.inventory, "SetDurability", {"Item", "Single"});
     if (!m) { g_lastError = "SetDurability nicht gefunden"; return false; }
     bool ok; Call(m, nullptr, {item, &mx}, &ok);
@@ -1092,7 +1124,10 @@ static void FillItems() {
         ListView_SetItemText(hItems, (int)i, 2, (LPWSTR)a.c_str());
         std::wstring z;
         if (g_stacks[i].dur >= 0 && g_stacks[i].maxDur > 0)
-            z = std::to_wstring((int)(g_stacks[i].dur / g_stacks[i].maxDur * 100.0f + 0.5f)) + L" %";
+            z = std::to_wstring((int)(g_stacks[i].dur / g_stacks[i].maxDur * 100.0f + 0.5f)) + L" %  (" +
+                std::to_wstring((int)(g_stacks[i].dur + 0.5f)) + L"/" + std::to_wstring((int)(g_stacks[i].maxDur + 0.5f)) + L")";
+        else if (g_stacks[i].dur >= 0)
+            z = std::to_wstring((int)(g_stacks[i].dur + 0.5f));
         ListView_SetItemText(hItems, (int)i, 3, (LPWSTR)z.c_str());
     }
 }
@@ -1173,10 +1208,10 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         hItems = MakeCtl(WC_LISTVIEWW, L"", WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_TABSTOP, 320, 30, 440, 358, ID_ITEMS);
         ListView_SetExtendedListViewStyle(hItems, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
         LVCOLUMNW col{}; col.mask = LVCF_TEXT | LVCF_WIDTH;
-        col.pszText = (LPWSTR)L"Name"; col.cx = 165; ListView_InsertColumn(hItems, 0, &col);
-        col.pszText = (LPWSTR)L"ID"; col.cx = 130; ListView_InsertColumn(hItems, 1, &col);
-        col.pszText = (LPWSTR)L"Anzahl"; col.cx = 60; ListView_InsertColumn(hItems, 2, &col);
-        col.pszText = (LPWSTR)L"Zustand"; col.cx = 62; ListView_InsertColumn(hItems, 3, &col);
+        col.pszText = (LPWSTR)L"Name"; col.cx = 150; ListView_InsertColumn(hItems, 0, &col);
+        col.pszText = (LPWSTR)L"ID"; col.cx = 105; ListView_InsertColumn(hItems, 1, &col);
+        col.pszText = (LPWSTR)L"Anzahl"; col.cx = 52; ListView_InsertColumn(hItems, 2, &col);
+        col.pszText = (LPWSTR)L"Zustand"; col.cx = 110; ListView_InsertColumn(hItems, 3, &col);
         MakeCtl(L"BUTTON", L"Reparieren", BS_PUSHBUTTON | WS_TABSTOP, 320, 394, 140, 28, ID_REPAIR);
         MakeCtl(L"BUTTON", L"Alle in diesem Inventar reparieren", BS_PUSHBUTTON | WS_TABSTOP, 466, 394, 294, 28, ID_REPAIRALL);
         MakeCtl(L"STATIC", L"Neue Anzahl:", 0, 320, 432, 80, 18, 0);
