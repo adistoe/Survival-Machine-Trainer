@@ -593,6 +593,7 @@ static void D(const char* fmt, ...) {
     if (!g_diag) return;
     va_list ap; va_start(ap, fmt); vfprintf(g_diag, fmt, ap); va_end(ap);
     fputc('\n', g_diag);
+    fflush(g_diag);   // sofort schreiben, damit bei einem Absturz sichtbar ist, wo er passierte
 }
 
 static std::string TypeName(const Il2CppType* t) {
