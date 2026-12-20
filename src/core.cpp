@@ -699,9 +699,23 @@ static std::wstring MT_LoadInventories() {
         return a.prio != b.prio ? a.prio < b.prio : a.e.label < b.e.label; });
     for (auto& t : tmp) g_colls.push_back(t.e);
     if (g_defs.empty()) {
+        // Jede Definition existiert doppelt (registriert + nicht initialisierte Kopie).
+        // Wir nehmen die beim InventorySystemManager registrierte Version.
+        const MethodInfo* byId = A.manager ? FindMethodPrefix(A.manager, "GetItemDefinition", {"UInt32"}) : nullptr;
+        std::unordered_map<uint32_t, Il2CppObject*> seen;
         for (Il2CppObject* d : FindAllDefinitions()) {
-            std::wstring id = UnityName(d);
-            if (!id.empty()) g_defs.push_back({d, DisplayName(d), id});
+            bool ok; Il2CppObject* idb = CallByName(d, "get_ID", {}, &ok);
+            if (!ok || !idb) continue;
+            uint32_t idv = *(uint32_t*)il2cpp_object_unbox(idb);
+            if (seen.count(idv)) continue;
+            Il2CppObject* reg = nullptr;
+            if (byId) { uint32_t v = idv; reg = Call(byId, nullptr, {&v}, &ok); if (!ok) reg = nullptr; }
+            if (!reg) { if (!BoolCall(d, "get_IsInitialized")) continue; reg = d; }
+            seen[idv] = reg;
+        }
+        for (auto& kv : seen) {
+            std::wstring id = UnityName(kv.second);
+            if (!id.empty()) g_defs.push_back({kv.second, DisplayName(kv.second), id});
         }
         std::sort(g_defs.begin(), g_defs.end(), [](const DefEntry& a, const DefEntry& b) {
             const std::wstring& x = a.name.empty() ? a.id : a.name;
