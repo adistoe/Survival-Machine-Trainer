@@ -1064,50 +1064,28 @@ static std::wstring MT_Diagnose() {
     g_diag = _wfopen(path, L"w");
     if (!g_diag) return L"Diagnose-Datei konnte nicht geschrieben werden.";
 
-    D("\n=== Laufzeit: Inventare ===");
-
-    Il2CppClass* compK = A.component;
-    auto roles = CollectRoles();
-    D("%zu Inventare mit Rolle gefunden", roles.size());
-    for (Il2CppObject* inv : FindSceneObjects(A.inventory)) {
-        auto role = roles.find(inv);
-        if (role == roles.end()) continue;   // Maschinen usw. auslassen
-        D("\nROLLE: %s (HasInputAuthority=%s, HasStateAuthority=%s)", Narrow(role->second.second).c_str(),
-          BoolCall(inv, "get_HasInputAuthority") ? "true" : "false", BoolCall(inv, "get_HasStateAuthority") ? "true" : "false");
-        Il2CppObject* go = CallByName(inv, "get_gameObject");
-        D("\nINVENTAR %s auf GameObject \"%s\"", ClassName(il2cpp_object_get_class(inv)).c_str(), Narrow(UnityName(go)).c_str());
-        if (go && A.gameObject && compK) {
-            if (const MethodInfo* gc = FindMethodPrefix(A.gameObject, "GetComponents", {"Type"})) {
-                if (il2cpp_method_get_param_count(gc) == 1) {
-                    for (Il2CppObject* c : ListItems(Call(gc, go, {TypeObject(compK)}))) {
-                        Il2CppClass* ck = il2cpp_object_get_class(c);
-                        std::string extra;
-                        if (strcmp(il2cpp_class_get_name(ck), "NetworkObject") == 0)
-                        for (const char* prop : {"get_HasStateAuthority", "get_HasInputAuthority"}) {
-                            const MethodInfo* pm = FindMethod(ck, prop, 0);
-                            bool ok; Il2CppObject* r = pm ? Call(pm, c, {}, &ok) : nullptr;
-                            if (r) extra += std::string(" ") + (prop + 4) + "=" + (*(bool*)il2cpp_object_unbox(r) ? "true" : "false");
-                        }
-                        D("  Komponente %s%s", ClassName(ck).c_str(), extra.c_str());
+    D("\n=== Laufzeit: Maschine und Gegner ===");
+    for (const char* cn : {"WeakPoint", "StructureHealth", "Structure", "WeakPointSystem", "EnemyController",
+                           "NetworkHealth", "VehicleHealth", "MachineHealth"}) {
+        Il2CppClass* k = FindClass("", cn);
+        if (!k) { D("\nKLASSE %s: nicht vorhanden", cn); continue; }
+        auto objs = FindSceneObjects(k);
+        D("\nKLASSE %s: %zu aktive Objekte", ClassName(k).c_str(), objs.size());
+        int shown = 0;
+        for (Il2CppObject* o : objs) {
+            if (shown++ >= 2) break;
+            Il2CppObject* go = CallByName(o, "get_gameObject");
+            D("  BEISPIEL auf GameObject \"%s\" (%s)", Narrow(UnityName(go)).c_str(), ClassName(il2cpp_object_get_class(o)).c_str());
+            if (go && A.gameObject && A.component)
+                if (const MethodInfo* gc = FindMethodPrefix(A.gameObject, "GetComponents", {"Type"}))
+                    if (il2cpp_method_get_param_count(gc) == 1) {
+                        std::string comps;
+                        for (Il2CppObject* c : ListItems(Call(gc, go, {TypeObject(A.component)})))
+                            comps += ClassName(il2cpp_object_get_class(c)) + ", ";
+                        D("    Komponenten: %s", comps.c_str());
                     }
-                }
-            }
+            DumpFields(o, "    ");
         }
-        D("  Felder des Inventars:");
-        DumpFields(inv, "    ");
-        for (Il2CppObject* c : ListItems(CallByName(inv, "get_ItemCollectionsReadOnly"))) {
-            D("  SAMMLUNG \"%s\" (%s), %d Stapel", Narrow(StrW((Il2CppString*)CallByName(c, "get_Name"))).c_str(),
-              ClassName(il2cpp_object_get_class(c)).c_str(), CountStacks(c));
-            DumpFields(c, "    ");
-        }
-    }
-
-    D("\n=== Item-Definitionen (Beispiele) ===");
-    int shown = 0;
-    for (auto& d : g_defs) {
-        if (shown++ >= 3) break;
-        D("\nDEFINITION %s (%s)", Narrow(d.id).c_str(), ClassName(il2cpp_object_get_class(d.def)).c_str());
-        DumpFields(d.def, "    ");
     }
 
     D("\n=== Klassen ===");
@@ -1119,15 +1097,30 @@ static std::wstring MT_Diagnose() {
         if (!iname) continue;
         bool game = strstr(iname, "Assembly-CSharp") != nullptr;
         bool uis = strstr(iname, "UltimateInventorySystem") != nullptr;
-        if (!game && !uis) continue;
+        bool ucc = strstr(iname, "Opsive.UltimateCharacterController.dll") != nullptr;
+        if (!game && !uis && !ucc) continue;
+        if (ucc) {   // nur Gesundheit/Schaden aus dem Character Controller
+            size_t n2 = il2cpp_image_get_class_count(img);
+            D("\n##### %s", iname);
+            for (size_t i = 0; i < n2; i++) {
+                Il2CppClass* k = il2cpp_image_get_class(img, i);
+                const char* kn = il2cpp_class_get_name(k);
+                if (!kn || kn[0] == '<' || strchr(kn, '`') || il2cpp_class_is_generic(k)) continue;
+                if (!strcmp(kn, "Health") || !strcmp(kn, "CharacterHealth") || !strcmp(kn, "DamageData") ||
+                    !strcmp(kn, "IDamageTarget") || !strcmp(kn, "IDamageSource") || !strcmp(kn, "DamageProcessor"))
+                    DumpClass(k);
+            }
+            continue;
+        }
         D("\n##### %s", iname);
         size_t n = il2cpp_image_get_class_count(img);
         for (size_t i = 0; i < n; i++) {
             Il2CppClass* k = il2cpp_image_get_class(img, i);
             const char* kn = il2cpp_class_get_name(k);
             if (!kn || kn[0] == '<' || strchr(kn, '`')) continue;   // generische Vorlagen nicht anfassen (Absturzgefahr)
-            bool want = NameHasAny(kn, {"Inventory", "ItemCollection", "Storage", "Chest", "Toolbar", "ToolBar",
-                                        "ItemStack", "Snapshot", "PlayerData", "Localiz", "ItemDefinition"});
+            bool want = game && NameHasAny(kn, {"Repair", "WeakPoint", "StructureHealth", "Structure", "EnemyController",
+                                        "Zombie", "NetworkHealth", "Damage", "Kill", "Death", "EnemySpawner",
+                                        "WaveManager", "Achievement", "PlayerStat", "Statistic", "Vehicle"});
             if (uis) want = want && NameHasAny(kn, {"Inventory", "ItemCollection", "ItemStack", "ItemDefinition", "Localiz", "InventorySystemManager"});
             if (!strcmp(kn, "InventorySystemManager")) want = true;
             // Auch verschachtelte Klassen in generischen Vorlagen sind selbst generisch: ueberspringen.
