@@ -1398,7 +1398,7 @@ static DWORD WINAPI UiThread(LPVOID ready) {
     RegisterClassW(&wc);
     RECT r{0, 0, 1030, 515};
     AdjustWindowRect(&r, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, FALSE);
-    HWND w = CreateWindowExW(WS_EX_TOPMOST, L"SMTrainerWnd", L"Survival Machine \u2013 Inventar-Editor (v0.8.0)",
+    HWND w = CreateWindowExW(WS_EX_TOPMOST, L"SMTrainerWnd", L"Survival Machine \u2013 Inventar-Editor (v0.9.0)",
                              WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
                              g_api->winX, g_api->winY, r.right - r.left, r.bottom - r.top, nullptr, nullptr, g_self, nullptr);
     ShowWindow(w, SW_SHOW);
@@ -1417,7 +1417,7 @@ extern "C" __declspec(dllexport) bool CoreStart(LoaderApi* api) {
     if (!api || api->version != SMTRAINER_LOADER_API_VERSION) return false;
     g_api = api;
     swprintf(g_logPath, MAX_PATH, L"%lsSMTrainer.log", api->dir);
-    Log("Editor v0.8.0 gestartet");
+    Log("Editor v0.9.0 gestartet");
     HMODULE ga = GetModuleHandleW(L"GameAssembly.dll");
     char missing[1024];
     if (!ga || !il2cpp_load_api(ga, missing, sizeof(missing))) {
