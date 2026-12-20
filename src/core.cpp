@@ -530,25 +530,66 @@ static void ItemNames(Il2CppObject* item, std::wstring& name, std::wstring& id) 
     if (id.empty()) id = L"(unbekannt)";
 }
 
+// Liest ein Referenz-Feld eines Objekts ueber seinen Namen.
+static Il2CppObject* FieldObj(Il2CppObject* obj, const char* name) {
+    if (!obj) return nullptr;
+    for (Il2CppClass* k = il2cpp_object_get_class(obj); k; k = il2cpp_class_get_parent(k)) {
+        void* f = il2cpp_class_get_field_from_name(k, name);
+        if (f) return *(Il2CppObject**)((uint8_t*)obj + il2cpp_field_get_offset(f));
+    }
+    return nullptr;
+}
+
+static bool BoolCall(Il2CppObject* obj, const char* m) {
+    bool ok; Il2CppObject* r = CallByName(obj, m, {}, &ok);
+    return ok && r && *(bool*)il2cpp_object_unbox(r);
+}
+
+// Ordnet Inventaren eine verstaendliche Rolle zu (eigenes Inventar, Mitspieler, Lager ...).
+static std::unordered_map<Il2CppObject*, std::pair<int, std::wstring>> CollectRoles() {
+    std::unordered_map<Il2CppObject*, std::pair<int, std::wstring>> roles;
+    if (Il2CppClass* spd = FindClass("", "SavePlayerData")) {
+        for (Il2CppObject* p : FindSceneObjects(spd)) {
+            bool me = BoolCall(p, "get_HasInputAuthority");
+            if (Il2CppObject* inv = FieldObj(p, "playerInventory"))
+                roles[inv] = {me ? 0 : 2, me ? L"Dein Inventar" : L"Mitspieler-Inventar"};
+            if (Il2CppObject* ch = FieldObj(p, "personalChest"))
+                roles[ch] = {me ? 1 : 3, me ? L"Deine pers\u00F6nliche Truhe" : L"Pers. Truhe Mitspieler"};
+        }
+    }
+    if (Il2CppClass* ss = FindClass("", "StorageSystem")) {
+        for (Il2CppObject* s : FindSceneObjects(ss))
+            if (Il2CppObject* inv = CallByName(s, "get_Inventory"))
+                if (!roles.count(inv)) roles[inv] = {4, L"Lager"};
+    }
+    return roles;
+}
+
 // Diese Funktionen laufen auf dem Haupt-Thread des Spiels.
 static std::wstring MT_LoadInventories() {
     std::string err;
     if (!InitApi(err)) return W(err);
     g_colls.clear();
+    auto roles = CollectRoles();
+    struct Tmp { int prio; CollEntry e; };
+    std::vector<Tmp> tmp;
     for (Il2CppObject* inv : FindSceneObjects(A.inventory)) {
         Il2CppObject* go = CallByName(inv, "get_gameObject");
         std::wstring owner = UnityName(go);
+        auto it = roles.find(inv);
+        int prio = it != roles.end() ? it->second.first : 9;
+        std::wstring prefix = it != roles.end() ? L"\u2605 " + it->second.second + L":  " : L"";
         for (Il2CppObject* c : ListItems(CallByName(inv, "get_ItemCollectionsReadOnly"))) {
             std::wstring cname = StrW((Il2CppString*)CallByName(c, "get_Name"));
-            std::wstring kind = W(il2cpp_class_get_name(il2cpp_object_get_class(c)));
             size_t n = CollectionStacks(c).size();
-            std::wstring label = owner + L"  \u203A  " + (cname.empty() ? L"(ohne Name)" : cname) +
+            std::wstring label = prefix + owner + L"  \u203A  " + (cname.empty() ? L"(ohne Name)" : cname) +
                                  L"  (" + std::to_wstring(n) + L")";
-            if (kind != L"ItemCollection") label += L"  [" + kind + L"]";
-            g_colls.push_back({c, label});
+            tmp.push_back({prio, {c, label}});
         }
     }
-    std::sort(g_colls.begin(), g_colls.end(), [](const CollEntry& a, const CollEntry& b) { return a.label < b.label; });
+    std::sort(tmp.begin(), tmp.end(), [](const Tmp& a, const Tmp& b) {
+        return a.prio != b.prio ? a.prio < b.prio : a.e.label < b.e.label; });
+    for (auto& t : tmp) g_colls.push_back(t.e);
     if (g_defs.empty()) {
         for (Il2CppObject* d : FindAllDefinitions()) {
             std::wstring id = UnityName(d);
@@ -559,10 +600,10 @@ static std::wstring MT_LoadInventories() {
             const std::wstring& y = b.name.empty() ? b.id : b.name;
             return _wcsicmp(x.c_str(), y.c_str()) < 0; });
     }
-    Log("%zu Sammlungen, %zu Item-Definitionen gefunden", g_colls.size(), g_defs.size());
+    Log("%zu Sammlungen (%zu mit Rolle), %zu Item-Definitionen", g_colls.size(), roles.size(), g_defs.size());
     if (g_colls.empty())
         return L"Keine Inventare gefunden. Lade zuerst einen Spielstand und klicke dann auf \u201EAktualisieren\u201C.";
-    return std::to_wstring(g_colls.size()) + L" Inventare/Lager und " + std::to_wstring(g_defs.size()) + L" Item-Typen gefunden.";
+    return std::to_wstring(g_colls.size()) + L" Inventare/Lager und " + std::to_wstring(g_defs.size()) + L" Item-Typen gefunden. \u2605 = Spieler und Lager.";
 }
 
 static std::wstring MT_LoadStacks(Il2CppObject* coll) {

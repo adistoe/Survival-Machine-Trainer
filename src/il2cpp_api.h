@@ -52,7 +52,8 @@ typedef void Il2CppArray;
   X(const char*, il2cpp_method_get_param_name, (const MethodInfo*, uint32_t)) \
   X(char*, il2cpp_type_get_name, (const Il2CppType*)) \
   X(bool, il2cpp_class_is_generic, (const Il2CppClass*)) \
-  X(Il2CppClass*, il2cpp_class_get_declaring_type, (Il2CppClass*))
+  X(Il2CppClass*, il2cpp_class_get_declaring_type, (Il2CppClass*)) \
+  X(void*, il2cpp_class_get_field_from_name, (Il2CppClass*, const char*))
 
 #define IL2CPP_DECL(ret, name, args) typedef ret (*name##_t) args; extern name##_t name;
 IL2CPP_FUNCS(IL2CPP_DECL)
