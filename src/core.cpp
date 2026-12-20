@@ -387,55 +387,6 @@ static std::vector<Il2CppObject*> CollectionStacks(Il2CppObject* coll) {
 }
 
 // Fuegt einer Sammlung Items hinzu. stackTarget darf null sein. Liefert die hinzugefuegte Menge.
-static int CollectionAdd(Il2CppObject* coll, Il2CppObject* item, int amount, Il2CppObject* stackTarget) {
-    std::vector<uint8_t> info;
-    if (!MakeItemInfo(item, amount, info)) return 0;
-    Il2CppClass* k = il2cpp_object_get_class(coll);
-    bool ok = false;
-    Il2CppObject* r = nullptr;
-    if (const MethodInfo* m = FindMethodPrefix(k, "AddItem", {"ItemInfo", "ItemStack"}))
-        r = CallPrefix(m, coll, {info.data(), stackTarget}, &ok);
-    else if (const MethodInfo* m1 = FindMethodPrefix(k, "AddItem", {"ItemInfo"}))
-        r = CallPrefix(m1, coll, {info.data()}, &ok);
-    else g_lastError = "AddItem nicht gefunden";
-    return ok ? ItemInfoAmount(r) : 0;
-}
-
-static int CollectionRemove(Il2CppObject* coll, Il2CppObject* item, int amount) {
-    std::vector<uint8_t> info;
-    if (!MakeItemInfo(item, amount, info)) return 0;
-    Il2CppClass* k = il2cpp_object_get_class(coll);
-    bool ok = false;
-    Il2CppObject* r = nullptr;
-    if (const MethodInfo* m = FindMethodPrefix(k, "RemoveItem", {"ItemInfo"}))
-        r = CallPrefix(m, coll, {info.data()}, &ok);
-    else g_lastError = "RemoveItem nicht gefunden";
-    return ok ? ItemInfoAmount(r) : 0;
-}
-
-static Il2CppObject* CreateItem(Il2CppObject* def) {
-    if (!A.manager) { g_lastError = "InventorySystemManager fehlt"; return nullptr; }
-    const MethodInfo* m = FindMethodPrefix(A.manager, "CreateItem", {"ItemDefinition"});
-    if (!m) { g_lastError = "CreateItem(ItemDefinition) nicht gefunden"; return nullptr; }
-    bool ok; return CallPrefix(m, nullptr, {def}, &ok);
-}
-
-// Neue Items einer Definition hinzufuegen. Einzelstuecke (z.B. Werkzeuge) werden einzeln erzeugt.
-static int AddNew(Il2CppObject* coll, Il2CppObject* def, int amount) {
-    Il2CppObject* item = CreateItem(def);
-    if (!item) return 0;
-    int added = CollectionAdd(coll, item, amount, nullptr);
-    int guard = 0;
-    while (added > 0 && added < amount && guard++ < 500) {
-        Il2CppObject* again = CreateItem(def);
-        if (!again) break;
-        int a = CollectionAdd(coll, again, amount - added, nullptr);
-        if (a <= 0) break;
-        added += a;
-    }
-    return added;
-}
-
 // ---------------------------------------------------------------- Daten fuer die Oberflaeche
 struct CollEntry { Il2CppObject* coll; std::wstring label; };
 struct StackEntry { Il2CppObject* stack; std::wstring name; std::wstring id; int amount; };
@@ -464,6 +415,92 @@ static bool StillInGame(Il2CppObject* coll) {
 static bool StackInColl(Il2CppObject* coll, Il2CppObject* stack) {
     for (Il2CppObject* s : CollectionStacks(coll)) if (s == stack) return true;
     return false;
+}
+
+// ---------------------------------------------------------------- Netzwerk-Inventarfunktionen
+// Survival Machine synchronisiert Inventare ueber Photon Fusion. Die Standard-Funktionen
+// (AddItem/RemoveItem) wurden vom Spiel durch "...Networked"-Varianten ersetzt, die die
+// Aenderung an alle Mitspieler verteilen. Nur diese werden hier benutzt.
+
+static int CollAmountOfDef(Il2CppObject* coll, Il2CppObject* def) {
+    const MethodInfo* m = FindMethodPrefix(il2cpp_object_get_class(coll), "GetItemAmount", {"ItemDefinition", "Boolean", "Boolean"});
+    if (!m) return -1;
+    bool f1 = false, f2 = false;
+    bool ok; Il2CppObject* r = Call(m, coll, {def, &f1, &f2}, &ok);
+    return ok ? UnboxInt(r) : -1;
+}
+
+static bool IsUniqueDef(Il2CppObject* def) {
+    bool ok; Il2CppObject* r = CallByName(def, "get_IsUnique", {}, &ok);
+    return ok && r && *(bool*)il2cpp_object_unbox(r);
+}
+
+// Erhoeht die Menge eines vorhandenen Items. Liefert die tatsaechlich hinzugefuegte Menge.
+static int NetAddItem(Il2CppObject* coll, Il2CppObject* item, int amount) {
+    Il2CppObject* def = CallByName(item, "get_ItemDefinition");
+    int before = def ? CollAmountOfDef(coll, def) : -1;
+    Il2CppClass* k = il2cpp_object_get_class(coll);
+    bool ok = false;
+    if (const MethodInfo* m = FindMethodPrefix(k, "AddItemNetworked", {"Item", "Int32"})) {
+        int32_t a = amount;
+        Call(m, coll, {item, &a}, &ok);
+    } else { g_lastError = "AddItemNetworked(Item, Int32) nicht gefunden"; return 0; }
+    if (!ok) return 0;
+    int after = def ? CollAmountOfDef(coll, def) : -1;
+    return (before >= 0 && after >= 0) ? after - before : amount;
+}
+
+static int NetRemoveItem(Il2CppObject* coll, Il2CppObject* item, int amount) {
+    Il2CppClass* k = il2cpp_object_get_class(coll);
+    const MethodInfo* m = FindMethodPrefix(k, "RemoveItemNetworked", {"Item", "Int32"});
+    if (!m) { g_lastError = "RemoveItemNetworked(Item, Int32) nicht gefunden"; return 0; }
+    int32_t a = amount;
+    bool ok; Il2CppObject* r = Call(m, coll, {item, &a}, &ok);
+    return ok ? ItemInfoAmount(r) : 0;
+}
+
+static float DefaultDurability(Il2CppObject* def) {
+    Il2CppObject* defItem = CallByName(def, "get_DefaultItem");
+    const MethodInfo* gd = defItem ? FindMethodPrefix(A.inventory, "GetDurability", {"Item"}) : nullptr;
+    if (gd) {
+        bool ok; Il2CppObject* r = Call(gd, nullptr, {defItem}, &ok);
+        if (ok && r) { float f = *(float*)il2cpp_object_unbox(r); if (f > 0) return f; }
+    }
+    return 100.0f;
+}
+
+// Neue Items einer Definition hinzufuegen (stapelbar oder Einzelstuecke).
+static int NetAddNew(Il2CppObject* coll, Il2CppObject* def, int amount) {
+    Il2CppClass* k = il2cpp_object_get_class(coll);
+    int before = CollAmountOfDef(coll, def);
+    if (!IsUniqueDef(def)) {
+        if (const MethodInfo* m = FindMethodPrefix(k, "AddItemNetworked", {"ItemDefinition", "Int32"})) {
+            int32_t a = amount; bool ok;
+            Call(m, coll, {def, &a}, &ok);
+            int after = CollAmountOfDef(coll, def);
+            if (ok && before >= 0 && after > before) return after - before;
+        }
+        if (const MethodInfo* m = FindMethodPrefix(k, "CreateNewStackItemNetworked", {"ItemDefinition", "Int32", "Boolean"})) {
+            int32_t a = amount; bool notify = true, ok;
+            Call(m, coll, {def, &a, &notify}, &ok);
+            int after = CollAmountOfDef(coll, def);
+            if (ok && before >= 0) return std::max(0, after - before);
+        }
+        if (g_lastError.empty()) g_lastError = "Spiel hat abgelehnt (Lager voll?)";
+        return 0;
+    }
+    // Einzelstuecke (Werkzeuge, Waffen ...) einzeln erzeugen.
+    const MethodInfo* m = FindMethodPrefix(k, "CreateNewUniqueItemNetworked", {"ItemDefinition", "Single", "Boolean"});
+    if (!m) { g_lastError = "CreateNewUniqueItemNetworked nicht gefunden"; return 0; }
+    float dur = DefaultDurability(def);
+    int n = std::min(amount, 200);
+    for (int i = 0; i < n; i++) {
+        bool notify = (i == n - 1), ok;
+        Call(m, coll, {def, &dur, &notify}, &ok);
+        if (!ok) break;
+    }
+    int after = CollAmountOfDef(coll, def);
+    return (before >= 0 && after >= 0) ? after - before : n;
 }
 
 // Anzeigename (Spielsprache), falls das Spiel einen liefert. Sonst leer.
@@ -553,16 +590,13 @@ static std::wstring MT_SetAmount(Il2CppObject* coll, Il2CppObject* stack, int ta
     if (target == cur) return L"Anzahl unver\u00E4ndert.";
     if (target > cur) {
         int want = target - cur;
-        int added = CollectionAdd(coll, item, want, stack);
-        if (added < want) {
-            Il2CppObject* def = CallByName(item, "get_ItemDefinition");
-            if (def) added += AddNew(coll, def, want - added);
-        }
-        if (added <= 0) return L"Hinzuf\u00FCgen fehlgeschlagen: " + W(g_lastError.empty() ? "Spiel hat abgelehnt (Inventar voll oder Stapel-Limit?)" : g_lastError);
+        Il2CppObject* def = CallByName(item, "get_ItemDefinition");
+        int added = (def && IsUniqueDef(def)) ? NetAddNew(coll, def, want) : NetAddItem(coll, item, want);
+        if (added <= 0) return L"Hinzuf\u00FCgen fehlgeschlagen: " + W(g_lastError.empty() ? "Spiel hat abgelehnt (Lager voll oder Stapel-Limit?)" : g_lastError);
         return std::to_wstring(added) + L" hinzugef\u00FCgt" + (added < want ? L" (Limit erreicht)." : L".");
     }
-    int removed = CollectionRemove(coll, item, cur - target);
-    if (removed <= 0) return L"Entfernen fehlgeschlagen: " + W(g_lastError);
+    int removed = NetRemoveItem(coll, item, cur - target);
+    if (removed <= 0) return L"Entfernen fehlgeschlagen: " + W(g_lastError.empty() ? "Spiel hat abgelehnt" : g_lastError);
     return std::to_wstring(removed) + L" entfernt.";
 }
 
@@ -570,17 +604,16 @@ static std::wstring MT_Delete(Il2CppObject* coll, Il2CppObject* stack) {
     g_lastError.clear();
     if (!StillInGame(coll) || !StackInColl(coll, stack)) return L"Eintrag existiert nicht mehr. Liste wurde neu geladen.";
     Il2CppObject* item = CallByName(stack, "get_Item");
-    int cur = StackAmount(stack);
-    int removed = CollectionRemove(coll, item, cur);
-    if (removed <= 0) return L"L\u00F6schen fehlgeschlagen: " + W(g_lastError);
+    int removed = NetRemoveItem(coll, item, StackAmount(stack));
+    if (removed <= 0) return L"L\u00F6schen fehlgeschlagen: " + W(g_lastError.empty() ? "Spiel hat abgelehnt" : g_lastError);
     return L"Gel\u00F6scht (" + std::to_wstring(removed) + L").";
 }
 
 static std::wstring MT_AddNew(Il2CppObject* coll, Il2CppObject* def, int amount) {
     g_lastError.clear();
     if (!StillInGame(coll)) return L"Dieses Inventar existiert nicht mehr. Bitte \u201EAktualisieren\u201C.";
-    int added = AddNew(coll, def, amount);
-    if (added <= 0) return L"Hinzuf\u00FCgen fehlgeschlagen: " + W(g_lastError.empty() ? "Spiel hat abgelehnt (Inventar voll oder Item passt nicht in dieses Inventar?)" : g_lastError);
+    int added = NetAddNew(coll, def, amount);
+    if (added <= 0) return L"Hinzuf\u00FCgen fehlgeschlagen: " + W(g_lastError.empty() ? "Spiel hat abgelehnt (Lager voll oder Item passt nicht hierher?)" : g_lastError);
     return std::to_wstring(added) + L" \u00D7 " + UnityName(def) + L" hinzugef\u00FCgt" + (added < amount ? L" (Limit erreicht)." : L".");
 }
 
