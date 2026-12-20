@@ -6,8 +6,10 @@
 #include <tlhelp32.h>
 #include <cstdio>
 #include <string>
+#include <cwchar>
 
 static const wchar_t* GAME_EXE = L"SurvivalMachine.exe";
+static const wchar_t* LOADER_DLL = L"SMTrainerLoader.dll";
 static const wchar_t* CORE_DLL = L"SMTrainerCore.dll";
 
 static void Msg(const wchar_t* text, UINT icon) {
@@ -40,11 +42,20 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     DWORD pid = FindProcess();
     if (!pid) { Msg(L"Survival Machine l\u00E4uft nicht.\n\nStarte zuerst das Spiel, lade einen Spielstand und starte dann den Trainer.", MB_ICONINFORMATION); return 1; }
 
-    // Schon geladen? Dann nur das Fenster wieder anzeigen.
+    // Alte Version (0.1.0/0.2.0) direkt geladen? Die laesst sich nicht austauschen.
     if (HasModule(pid, CORE_DLL)) {
-        HWND w = FindWindowW(L"SMTrainerWnd", nullptr);
-        if (w) { ShowWindow(w, SW_RESTORE); SetForegroundWindow(w); return 0; }
-        Msg(L"Der Trainer ist bereits geladen, aber sein Fenster wurde nicht gefunden.\nStarte das Spiel neu, falls er nicht reagiert.", MB_ICONWARNING);
+        Msg(L"Im Spiel l\u00E4uft noch eine alte Version des Editors.\n\nBeende Survival Machine einmal komplett und starte es neu. "
+            L"Ab dieser Version lassen sich Updates dann ohne Neustart laden.", MB_ICONINFORMATION);
+        return 1;
+    }
+
+    // Lader schon im Spiel? Dann Editor neu laden (neue Version wird automatisch uebernommen).
+    if (HasModule(pid, LOADER_DLL)) {
+        wchar_t name[64];
+        swprintf(name, 64, L"Local\\SMTrainerReload_%lu", pid);
+        HANDLE ev = OpenEventW(EVENT_MODIFY_STATE, FALSE, name);
+        if (ev) { SetEvent(ev); CloseHandle(ev); return 0; }
+        Msg(L"Der Editor ist geladen, reagiert aber nicht. Starte das Spiel neu, falls das so bleibt.", MB_ICONWARNING);
         return 1;
     }
 
@@ -55,6 +66,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     wcscpy(slash + 1, CORE_DLL);
     if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) {
         Msg(L"SMTrainerCore.dll fehlt. Sie muss im selben Ordner liegen wie SMTrainer.exe.", MB_ICONERROR);
+        return 1;
+    }
+    wcscpy(slash + 1, LOADER_DLL);
+    if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) {
+        Msg(L"SMTrainerLoader.dll fehlt. Sie muss im selben Ordner liegen wie SMTrainer.exe.", MB_ICONERROR);
         return 1;
     }
 

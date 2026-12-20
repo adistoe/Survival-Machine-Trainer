@@ -17,6 +17,7 @@
 #include <cstdarg>
 #include <cwctype>
 #include "il2cpp_api.h"
+#include "loader_api.h"
 
 // ---------------------------------------------------------------- API laden
 #define IL2CPP_DEF(ret, name, args) name##_t name = nullptr;
@@ -760,43 +761,26 @@ static std::wstring MT_Diagnose() {
 }
 
 // ---------------------------------------------------------------- Haupt-Thread-Dispatch
-static HWND g_gameWnd;
-static WNDPROC g_origProc;
-static const UINT WM_TRAINER_RUN = WM_APP + 0x3A1;
+// Der Lader (SMTrainerLoader.dll) haengt im Spielfenster und fuehrt unsere Funktionen
+// auf dem Haupt-Thread des Spiels aus.
+static LoaderApi* g_api;
 
-static LRESULT CALLBACK GameWndHook(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
-    if (msg == WM_TRAINER_RUN && wp == 0x534D) {
-        auto* fn = (std::function<void()>*)lp;
-        (*fn)();
-        return 1;
-    }
-    return CallWindowProcW(g_origProc, h, msg, wp, lp);
-}
+static void RunTrampoline(void* ctx) { (*(std::function<void()>*)ctx)(); }
 
 static bool RunOnMain(std::function<void()> fn, UINT timeoutMs = 15000) {
-    DWORD_PTR res = 0;
-    LRESULT ok = SendMessageTimeoutW(g_gameWnd, WM_TRAINER_RUN, 0x534D, (LPARAM)&fn,
-                                     SMTO_NORMAL, timeoutMs, &res);
-    return ok != 0 && res == 1;
-}
-
-static BOOL CALLBACK FindGameWnd(HWND h, LPARAM lp) {
-    DWORD pid = 0; GetWindowThreadProcessId(h, &pid);
-    if (pid != GetCurrentProcessId()) return TRUE;
-    wchar_t cls[64]; GetClassNameW(h, cls, 64);
-    if (wcscmp(cls, L"UnityWndClass") == 0) { *(HWND*)lp = h; return FALSE; }
-    return TRUE;
+    return g_api->RunOnMain(RunTrampoline, &fn, timeoutMs);
 }
 
 // ---------------------------------------------------------------- Oberflaeche
 enum {
     ID_COLLS = 100, ID_ITEMS, ID_REFRESH, ID_AMOUNT, ID_SETAMOUNT, ID_DELETE,
-    ID_SEARCH, ID_DEFS, ID_ADDAMOUNT, ID_ADD, ID_STATUS, ID_COLLSEARCH, ID_DIAG
+    ID_SEARCH, ID_DEFS, ID_ADDAMOUNT, ID_ADD, ID_STATUS, ID_COLLSEARCH, ID_DIAG, ID_RELOAD
 };
 static HWND g_wnd, hColls, hCollSearch, hItems, hAmount, hSearch, hDefs, hAddAmount, hStatus;
 static std::vector<int> g_defView;    // Indizes in g_defs, die der Filter zeigt
 static std::vector<int> g_collView;   // Indizes in g_colls, die der Filter zeigt
 static HFONT g_font;
+static const UINT WM_TRAINER_STOP = WM_APP + 0x3B0;
 
 static void SetStatus(const std::wstring& s) { SetWindowTextW(hStatus, s.c_str()); }
 
@@ -898,8 +882,9 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         hCollSearch = MakeCtl(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, 10, 30, 300, 24, ID_COLLSEARCH);
         hColls = MakeCtl(L"LISTBOX", L"", WS_BORDER | WS_VSCROLL | WS_HSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_TABSTOP, 10, 60, 300, 400, ID_COLLS);
         SendMessageW(hColls, LB_SETHORIZONTALEXTENT, 700, 0);
-        MakeCtl(L"BUTTON", L"Aktualisieren", BS_PUSHBUTTON | WS_TABSTOP, 10, 468, 110, 28, ID_REFRESH);
-        MakeCtl(L"BUTTON", L"Diagnose", BS_PUSHBUTTON | WS_TABSTOP, 126, 468, 90, 28, ID_DIAG);
+        MakeCtl(L"BUTTON", L"Aktualisieren", BS_PUSHBUTTON | WS_TABSTOP, 10, 468, 100, 28, ID_REFRESH);
+        MakeCtl(L"BUTTON", L"Diagnose", BS_PUSHBUTTON | WS_TABSTOP, 114, 468, 84, 28, ID_DIAG);
+        MakeCtl(L"BUTTON", L"Neu laden", BS_PUSHBUTTON | WS_TABSTOP, 202, 468, 90, 28, ID_RELOAD);
 
         MakeCtl(L"STATIC", L"Items:", 0, 320, 10, 440, 18, 0);
         hItems = MakeCtl(WC_LISTVIEWW, L"", WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_TABSTOP, 320, 30, 440, 390, ID_ITEMS);
@@ -921,7 +906,7 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         hAddAmount = MakeCtl(L"EDIT", L"1", WS_BORDER | ES_NUMBER | WS_TABSTOP, 820, 428, 70, 24, ID_ADDAMOUNT);
         MakeCtl(L"BUTTON", L"Hinzuf\u00FCgen", BS_PUSHBUTTON | WS_TABSTOP, 898, 426, 122, 28, ID_ADD);
 
-        hStatus = MakeCtl(L"STATIC", L"", SS_LEFT, 226, 474, 794, 36, ID_STATUS);
+        hStatus = MakeCtl(L"STATIC", L"", SS_LEFT, 302, 474, 718, 36, ID_STATUS);
         PostMessageW(h, WM_COMMAND, ID_REFRESH, 0);
         return 0;
     }
@@ -936,6 +921,7 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_COMMAND: {
         int id = LOWORD(wp), code = HIWORD(wp);
         if (id == ID_REFRESH) { Refresh(); return 0; }
+        if (id == ID_RELOAD) { SetStatus(L"Lade Editor neu \u2026"); g_api->RequestReload(); return 0; }
         if (id == ID_DIAG) {
             SetStatus(L"Diagnose l\u00E4uft \u2026");
             std::wstring res;
@@ -980,6 +966,14 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         break;
     }
+    case WM_TRAINER_STOP: {
+        RECT wr; if (GetWindowRect(h, &wr)) { g_api->winX = wr.left; g_api->winY = wr.top; }
+        DestroyWindow(h);
+        return 0;
+    }
+    case WM_DESTROY:
+        PostQuitMessage(0);
+        return 0;
     case WM_CLOSE:
         ShowWindow(h, SW_HIDE);   // Trainer bleibt geladen; erneutes Starten zeigt das Fenster wieder.
         return 0;
@@ -987,23 +981,10 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(h, msg, wp, lp);
 }
 
-static DWORD WINAPI TrainerThread(LPVOID) {
-    Log("Trainer gestartet");
-    // Auf GameAssembly.dll und das Spielfenster warten.
-    HMODULE ga = nullptr;
-    for (int i = 0; i < 600 && !(ga = GetModuleHandleW(L"GameAssembly.dll")); i++) Sleep(100);
-    if (!ga) { MessageBoxW(nullptr, L"GameAssembly.dll nicht gefunden. Ist das wirklich Survival Machine?", L"SM Trainer", MB_ICONERROR); return 0; }
-    char missing[1024];
-    if (!il2cpp_load_api(ga, missing, sizeof(missing))) {
-        Log("Fehlende Exporte: %s", missing);
-        MessageBoxW(nullptr, L"Die Spiel-Version wird nicht unterst\u00FCtzt (Details in SMTrainer.log).", L"SM Trainer", MB_ICONERROR);
-        return 0;
-    }
-    for (int i = 0; i < 600 && !g_gameWnd; i++) { EnumWindows(FindGameWnd, (LPARAM)&g_gameWnd); if (!g_gameWnd) Sleep(100); }
-    if (!g_gameWnd) { MessageBoxW(nullptr, L"Spielfenster nicht gefunden.", L"SM Trainer", MB_ICONERROR); return 0; }
-    g_origProc = (WNDPROC)SetWindowLongPtrW(g_gameWnd, GWLP_WNDPROC, (LONG_PTR)GameWndHook);
-    Log("Spielfenster %p eingeh\u00e4ngt", g_gameWnd);
+static HANDLE g_uiThread;
+static DWORD g_uiThreadId;
 
+static DWORD WINAPI UiThread(LPVOID ready) {
     INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_LISTVIEW_CLASSES};
     InitCommonControlsEx(&icc);
     NONCLIENTMETRICSW ncm{}; ncm.cbSize = sizeof(ncm);
@@ -1018,23 +999,55 @@ static DWORD WINAPI TrainerThread(LPVOID) {
     AdjustWindowRect(&r, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, FALSE);
     HWND w = CreateWindowExW(WS_EX_TOPMOST, L"SMTrainerWnd", L"Survival Machine \u2013 Inventar-Editor",
                              WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-                             80, 80, r.right - r.left, r.bottom - r.top, nullptr, nullptr, g_self, nullptr);
+                             g_api->winX, g_api->winY, r.right - r.left, r.bottom - r.top, nullptr, nullptr, g_self, nullptr);
     ShowWindow(w, SW_SHOW);
+    SetForegroundWindow(w);
+    SetEvent((HANDLE)ready);
     MSG m;
     while (GetMessageW(&m, nullptr, 0, 0) > 0) {
         if (!IsDialogMessageW(w, &m)) { TranslateMessage(&m); DispatchMessageW(&m); }
     }
+    UnregisterClassW(L"SMTrainerWnd", g_self);
+    DeleteObject(g_font);
     return 0;
+}
+
+extern "C" __declspec(dllexport) bool CoreStart(LoaderApi* api) {
+    if (!api || api->version != SMTRAINER_LOADER_API_VERSION) return false;
+    g_api = api;
+    swprintf(g_logPath, MAX_PATH, L"%lsSMTrainer.log", api->dir);
+    Log("Editor gestartet");
+    HMODULE ga = GetModuleHandleW(L"GameAssembly.dll");
+    char missing[1024];
+    if (!ga || !il2cpp_load_api(ga, missing, sizeof(missing))) {
+        Log("Fehlende Exporte: %s", ga ? missing : "GameAssembly.dll");
+        MessageBoxW(nullptr, L"Die Spiel-Version wird nicht unterst\u00FCtzt (Details in SMTrainer.log).", L"SM Trainer", MB_ICONERROR | MB_TOPMOST);
+        return false;
+    }
+    HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    g_uiThread = CreateThread(nullptr, 0, UiThread, ready, 0, &g_uiThreadId);
+    WaitForSingleObject(ready, 10000);
+    CloseHandle(ready);
+    return g_uiThread != nullptr;
+}
+
+extern "C" __declspec(dllexport) bool CoreStop() {
+    if (!g_uiThread) return true;
+    PostMessageW(g_wnd, WM_TRAINER_STOP, 0, 0);
+    if (WaitForSingleObject(g_uiThread, 30000) != WAIT_OBJECT_0) {
+        Log("Editor reagiert nicht, alte Version bleibt im Speicher");
+        return false;
+    }
+    CloseHandle(g_uiThread);
+    g_uiThread = nullptr;
+    Log("Editor entladen");
+    return true;
 }
 
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         g_self = inst;
         DisableThreadLibraryCalls(inst);
-        GetModuleFileNameW(inst, g_logPath, MAX_PATH);
-        wchar_t* slash = wcsrchr(g_logPath, L'\\');
-        if (slash) wcscpy(slash + 1, L"SMTrainer.log"); else wcscpy(g_logPath, L"SMTrainer.log");
-        CreateThread(nullptr, 0, TrainerThread, nullptr, 0, nullptr);
     }
     return TRUE;
 }

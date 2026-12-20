@@ -18,7 +18,8 @@ Die Änderungen am Inventar selbst landen beim nächsten Speichern im Spielstand
 
 So startest du ihn
 ------------------
-1. Beide Dateien, SMTrainer.exe und SMTrainerCore.dll, in denselben Ordner legen.
+1. Alle drei Dateien (SMTrainer.exe, SMTrainerLoader.dll, SMTrainerCore.dll)
+   in denselben Ordner legen.
 2. Survival Machine starten und einen Spielstand laden.
 3. SMTrainer.exe doppelklicken. Das Editor-Fenster erscheint.
    Spielst du im exklusiven Vollbild, stelle auf "Randloses Fenster" um oder wechsle
@@ -28,10 +29,17 @@ So startest du ihn
    Anzahl eingeben und "Hinzufügen" klicken.
 5. Fenster schliessen = ausblenden. SMTrainer.exe erneut starten zeigt es wieder.
 
-Update auf eine neue Version
-----------------------------
-Survival Machine vorher komplett beenden. Solange das Spiel läuft, ist die alte
-SMTrainerCore.dll geladen und lässt sich weder ersetzen noch neu laden.
+Update auf eine neue Version (ab 0.3.0 ohne Spielneustart)
+-----------------------------------------------------------
+Beim ersten Start kommt ein kleiner Lader ins Spiel, der den eigentlichen Editor
+(SMTrainerCore.dll) aus einer Kopie lädt. Für ein Update:
+1. Die neue SMTrainerCore.dll über die alte kopieren (das Spiel darf laufen).
+2. Im Editor auf "Neu laden" klicken oder SMTrainer.exe erneut starten.
+Nur wenn sich SMTrainerLoader.dll oder SMTrainer.exe ändern, ist ein Neustart
+des Spiels nötig. Ich sage dir das dann ausdrücklich.
+
+Einmalig für den Umstieg von 0.1.0/0.2.0: Survival Machine komplett beenden, dann wie
+oben starten.
 
 Wichtig
 -------
@@ -44,6 +52,7 @@ Wichtig
   "Aktualisieren".
 - Ein Virenscanner kann SMTrainer.exe melden, weil sich das Programm in ein anderes
   Programm einklinkt. Den Quellcode findest du im Ordner "quellcode".
+  Der Lader legt Kopien des Editors unter %TEMP%\SMTrainer ab und löscht sie wieder.
 - Falls etwas nicht klappt, entsteht neben der DLL die Datei SMTrainer.log.
   Schick mir deren Inhalt, dann kann ich das gezielt beheben.
 
@@ -51,4 +60,5 @@ Selbst bauen (optional)
 -----------------------
 Mit MinGW-w64:
   x86_64-w64-mingw32-g++ -O2 -std=c++17 -shared -o SMTrainerCore.dll core.cpp -static -lcomctl32 -luser32 -lgdi32
+  x86_64-w64-mingw32-g++ -O2 -std=c++17 -shared -o SMTrainerLoader.dll loader.cpp -static -luser32
   x86_64-w64-mingw32-g++ -O2 -std=c++17 -municode -mwindows -o SMTrainer.exe injector.cpp -static
