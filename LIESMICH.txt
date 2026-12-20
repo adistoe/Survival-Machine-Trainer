@@ -28,6 +28,11 @@ So startest du ihn
    Anzahl eingeben und "Hinzufügen" klicken.
 5. Fenster schliessen = ausblenden. SMTrainer.exe erneut starten zeigt es wieder.
 
+Update auf eine neue Version
+----------------------------
+Survival Machine vorher komplett beenden. Solange das Spiel läuft, ist die alte
+SMTrainerCore.dll geladen und lässt sich weder ersetzen noch neu laden.
+
 Wichtig
 -------
 - Mache vorher eine Sicherungskopie deines Spielstands.
