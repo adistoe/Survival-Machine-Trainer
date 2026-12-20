@@ -43,7 +43,14 @@ typedef void Il2CppArray;
   X(int32_t, il2cpp_string_length, (Il2CppString*)) \
   X(uint16_t*, il2cpp_string_chars, (Il2CppString*)) \
   X(uint32_t, il2cpp_array_length, (Il2CppArray*)) \
-  X(const Il2CppType*, il2cpp_method_get_return_type, (const MethodInfo*))
+  X(void*, il2cpp_class_get_fields, (Il2CppClass*, void**)) \
+  X(const char*, il2cpp_field_get_name, (void*)) \
+  X(const Il2CppType*, il2cpp_field_get_type, (void*)) \
+  X(size_t, il2cpp_field_get_offset, (void*)) \
+  X(int, il2cpp_field_get_flags, (void*)) \
+  X(const Il2CppType*, il2cpp_method_get_return_type, (const MethodInfo*)) \
+  X(const char*, il2cpp_method_get_param_name, (const MethodInfo*, uint32_t)) \
+  X(char*, il2cpp_type_get_name, (const Il2CppType*))
 
 #define IL2CPP_DECL(ret, name, args) typedef ret (*name##_t) args; extern name##_t name;
 IL2CPP_FUNCS(IL2CPP_DECL)

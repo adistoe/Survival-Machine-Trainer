@@ -583,6 +583,182 @@ static std::wstring MT_AddNew(Il2CppObject* coll, Il2CppObject* def, int amount)
     return std::to_wstring(added) + L" \u00D7 " + UnityName(def) + L" hinzugef\u00FCgt" + (added < amount ? L" (Limit erreicht)." : L".");
 }
 
+// ---------------------------------------------------------------- Diagnose
+// Schreibt Aufbau und Zustand der Inventar-Klassen in SMTrainer-Diagnose.txt,
+// damit fehlende Funktionen (Mehrspieler-Synchronisation, eigenes Inventar) gezielt
+// eingebaut werden koennen. Liest nur, veraendert nichts.
+static FILE* g_diag;
+static void D(const char* fmt, ...) {
+    if (!g_diag) return;
+    va_list ap; va_start(ap, fmt); vfprintf(g_diag, fmt, ap); va_end(ap);
+    fputc('\n', g_diag);
+}
+
+static std::string TypeName(const Il2CppType* t) {
+    if (!t) return "?";
+    char* n = il2cpp_type_get_name(t);
+    return n ? n : "?";
+}
+
+static bool NameHasAny(const char* n, std::initializer_list<const char*> keys) {
+    for (const char* k : keys) if (strstr(n, k)) return true;
+    return false;
+}
+
+static void DumpClass(Il2CppClass* k) {
+    Il2CppClass* p = il2cpp_class_get_parent(k);
+    D("\nclass %s : %s", ClassName(k).c_str(), p ? ClassName(p).c_str() : "-");
+    void* it = nullptr;
+    while (void* f = il2cpp_class_get_fields(k, &it)) {
+        int fl = il2cpp_field_get_flags(f);
+        D("  field %s%s %s @0x%zx", (fl & 0x10) ? "static " : "", TypeName(il2cpp_field_get_type(f)).c_str(),
+          il2cpp_field_get_name(f), (fl & 0x10) ? (size_t)0 : il2cpp_field_get_offset(f));
+    }
+    it = nullptr;
+    while (const MethodInfo* m = il2cpp_class_get_methods(k, &it)) {
+        uint32_t iflags = 0, fl = il2cpp_method_get_flags(m, &iflags);
+        std::string sig;
+        uint32_t pc = il2cpp_method_get_param_count(m);
+        for (uint32_t i = 0; i < pc; i++) {
+            if (i) sig += ", ";
+            const char* pn = il2cpp_method_get_param_name(m, i);
+            sig += TypeName(il2cpp_method_get_param(m, i)) + " " + (pn ? pn : "");
+        }
+        D("  method %s%s%s %s(%s)", (fl & 0x10) ? "static " : "", (fl & 0x40) ? "virtual " : "",
+          TypeName(il2cpp_method_get_return_type(m)).c_str(), il2cpp_method_get_name(m), sig.c_str());
+    }
+}
+
+static int CountStacks(Il2CppObject* coll) { return (int)CollectionStacks(coll).size(); }
+
+// Gibt die Instanz-Felder eines Objekts mit ihren aktuellen Werten aus.
+static void DumpFields(Il2CppObject* obj, const char* indent) {
+    for (Il2CppClass* k = il2cpp_object_get_class(obj); k; k = il2cpp_class_get_parent(k)) {
+        const char* kn = il2cpp_class_get_name(k);
+        if (!kn || !strcmp(kn, "Object") || !strcmp(kn, "MonoBehaviour") || !strcmp(kn, "Behaviour") || !strcmp(kn, "Component")) break;
+        void* it = nullptr;
+        while (void* f = il2cpp_class_get_fields(k, &it)) {
+            if (il2cpp_field_get_flags(f) & 0x10) continue;
+            const Il2CppType* t = il2cpp_field_get_type(f);
+            Il2CppClass* fk = il2cpp_class_from_type(t);
+            uint8_t* addr = (uint8_t*)obj + il2cpp_field_get_offset(f);
+            std::string tn = TypeName(t);
+            const char* fn = il2cpp_field_get_name(f);
+            if (fk && il2cpp_class_is_valuetype(fk)) {
+                const char* n = il2cpp_class_get_name(fk);
+                if (!strcmp(n, "Int32")) D("%s%s %s = %d", indent, tn.c_str(), fn, *(int32_t*)addr);
+                else if (!strcmp(n, "Boolean")) D("%s%s %s = %s", indent, tn.c_str(), fn, *(bool*)addr ? "true" : "false");
+                else if (!strcmp(n, "Single")) D("%s%s %s = %g", indent, tn.c_str(), fn, *(float*)addr);
+                else D("%s%s %s (struct)", indent, tn.c_str(), fn);
+            } else {
+                Il2CppObject* v = *(Il2CppObject**)addr;
+                if (!v) { D("%s%s %s = null", indent, tn.c_str(), fn); continue; }
+                Il2CppClass* vk = il2cpp_object_get_class(v);
+                std::string extra;
+                if (A.itemCollection && il2cpp_class_is_assignable_from(A.itemCollection, vk))
+                    extra = " -> ItemCollection \"" + Narrow(StrW((Il2CppString*)CallByName(v, "get_Name"))) +
+                            "\" mit " + std::to_string(CountStacks(v)) + " Stapeln";
+                else if (!strcmp(il2cpp_class_get_name(vk), "String"))
+                    extra = " = \"" + Narrow(StrW((Il2CppString*)v)) + "\"";
+                D("%s%s %s = <%s>%s", indent, tn.c_str(), fn, ClassName(vk).c_str(), extra.c_str());
+            }
+        }
+    }
+}
+
+static std::wstring MT_Diagnose() {
+    std::string err;
+    if (!InitApi(err)) return W(err);
+    wchar_t path[MAX_PATH]; wcscpy(path, g_logPath);
+    wchar_t* slash = wcsrchr(path, L'\\');
+    wcscpy(slash ? slash + 1 : path, L"SMTrainer-Diagnose.txt");
+    g_diag = _wfopen(path, L"w");
+    if (!g_diag) return L"Diagnose-Datei konnte nicht geschrieben werden.";
+
+    D("=== Laufzeit: Inventare ===");
+    Il2CppClass* compK = A.component;
+    for (Il2CppObject* inv : FindSceneObjects(A.inventory)) {
+        Il2CppObject* go = CallByName(inv, "get_gameObject");
+        D("\nINVENTAR %s auf GameObject \"%s\"", ClassName(il2cpp_object_get_class(inv)).c_str(), Narrow(UnityName(go)).c_str());
+        if (go && A.gameObject && compK) {
+            if (const MethodInfo* gc = FindMethodPrefix(A.gameObject, "GetComponents", {"Type"})) {
+                if (il2cpp_method_get_param_count(gc) == 1) {
+                    for (Il2CppObject* c : ListItems(Call(gc, go, {TypeObject(compK)}))) {
+                        Il2CppClass* ck = il2cpp_object_get_class(c);
+                        std::string extra;
+                        for (const char* prop : {"get_HasStateAuthority", "get_HasInputAuthority", "get_IsProxy"}) {
+                            const MethodInfo* pm = FindMethod(ck, prop, 0);
+                            bool ok; Il2CppObject* r = pm ? Call(pm, c, {}, &ok) : nullptr;
+                            if (r) extra += std::string(" ") + (prop + 4) + "=" + (*(bool*)il2cpp_object_unbox(r) ? "true" : "false");
+                        }
+                        D("  Komponente %s%s", ClassName(ck).c_str(), extra.c_str());
+                    }
+                }
+            }
+        }
+        D("  Felder des Inventars:");
+        DumpFields(inv, "    ");
+        for (Il2CppObject* c : ListItems(CallByName(inv, "get_ItemCollectionsReadOnly"))) {
+            D("  SAMMLUNG \"%s\" (%s), %d Stapel", Narrow(StrW((Il2CppString*)CallByName(c, "get_Name"))).c_str(),
+              ClassName(il2cpp_object_get_class(c)).c_str(), CountStacks(c));
+            DumpFields(c, "    ");
+        }
+    }
+
+    D("\n=== Item-Definitionen (Beispiele) ===");
+    int shown = 0;
+    for (auto& d : g_defs) {
+        if (shown++ >= 3) break;
+        D("\nDEFINITION %s (%s)", Narrow(d.id).c_str(), ClassName(il2cpp_object_get_class(d.def)).c_str());
+        for (Il2CppClass* k = il2cpp_object_get_class(d.def); k && k != A.unityObject; k = il2cpp_class_get_parent(k)) {
+            void* it = nullptr;
+            while (const MethodInfo* m = il2cpp_class_get_methods(k, &it)) {
+                const char* mn = il2cpp_method_get_name(m);
+                if (il2cpp_method_get_param_count(m) != 0 || (il2cpp_method_get_flags(m, nullptr) & 0x10)) continue;
+                if (!strstr(mn, "Name") && !strstr(mn, "Attribute") && !strstr(mn, "Category") && !strstr(mn, "ID")) continue;
+                Il2CppClass* rk = il2cpp_class_from_type(il2cpp_method_get_return_type(m));
+                if (!rk) continue;
+                const char* rn = il2cpp_class_get_name(rk);
+                bool ok; Il2CppObject* r = nullptr;
+                if (!strcmp(rn, "String") || !strcmp(rn, "UInt32") || !strcmp(rn, "Int32")) r = Call(m, d.def, {}, &ok);
+                std::string val;
+                if (r && !strcmp(rn, "String")) val = "\"" + Narrow(StrW((Il2CppString*)r)) + "\"";
+                else if (r && !strcmp(rn, "UInt32")) val = std::to_string(*(uint32_t*)il2cpp_object_unbox(r));
+                else if (r && !strcmp(rn, "Int32")) val = std::to_string(*(int32_t*)il2cpp_object_unbox(r));
+                D("  %s() : %s %s", mn, ClassName(rk).c_str(), val.c_str());
+            }
+        }
+        DumpFields(d.def, "    ");
+    }
+
+    D("\n=== Klassen ===");
+    size_t count = 0;
+    const Il2CppAssembly** asms = il2cpp_domain_get_assemblies(il2cpp_domain_get(), &count);
+    for (size_t a = 0; a < count; a++) {
+        const Il2CppImage* img = il2cpp_assembly_get_image(asms[a]);
+        const char* iname = il2cpp_image_get_name(img);
+        if (!iname) continue;
+        bool game = strstr(iname, "Assembly-CSharp") != nullptr;
+        bool uis = strstr(iname, "UltimateInventorySystem") != nullptr;
+        if (!game && !uis) continue;
+        D("\n##### %s", iname);
+        size_t n = il2cpp_image_get_class_count(img);
+        for (size_t i = 0; i < n; i++) {
+            Il2CppClass* k = il2cpp_image_get_class(img, i);
+            const char* kn = il2cpp_class_get_name(k);
+            if (!kn || kn[0] == '<') continue;
+            bool want = NameHasAny(kn, {"Inventory", "ItemCollection", "Storage", "Chest", "Toolbar", "ToolBar",
+                                        "ItemStack", "Snapshot", "PlayerData", "Localiz", "ItemDefinition"});
+            if (uis) want = want && NameHasAny(kn, {"Inventory", "ItemCollection", "ItemStack", "ItemDefinition", "Localiz", "InventorySystemManager"});
+            if (!strcmp(kn, "InventorySystemManager")) want = true;
+            if (want) DumpClass(k);
+        }
+    }
+    fclose(g_diag); g_diag = nullptr;
+    Log("Diagnose geschrieben");
+    return L"Diagnose gespeichert: SMTrainer-Diagnose.txt (neben SMTrainerCore.dll).";
+}
+
 // ---------------------------------------------------------------- Haupt-Thread-Dispatch
 static HWND g_gameWnd;
 static WNDPROC g_origProc;
@@ -597,10 +773,10 @@ static LRESULT CALLBACK GameWndHook(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     return CallWindowProcW(g_origProc, h, msg, wp, lp);
 }
 
-static bool RunOnMain(std::function<void()> fn) {
+static bool RunOnMain(std::function<void()> fn, UINT timeoutMs = 15000) {
     DWORD_PTR res = 0;
     LRESULT ok = SendMessageTimeoutW(g_gameWnd, WM_TRAINER_RUN, 0x534D, (LPARAM)&fn,
-                                     SMTO_NORMAL, 15000, &res);
+                                     SMTO_NORMAL, timeoutMs, &res);
     return ok != 0 && res == 1;
 }
 
@@ -615,7 +791,7 @@ static BOOL CALLBACK FindGameWnd(HWND h, LPARAM lp) {
 // ---------------------------------------------------------------- Oberflaeche
 enum {
     ID_COLLS = 100, ID_ITEMS, ID_REFRESH, ID_AMOUNT, ID_SETAMOUNT, ID_DELETE,
-    ID_SEARCH, ID_DEFS, ID_ADDAMOUNT, ID_ADD, ID_STATUS, ID_COLLSEARCH
+    ID_SEARCH, ID_DEFS, ID_ADDAMOUNT, ID_ADD, ID_STATUS, ID_COLLSEARCH, ID_DIAG
 };
 static HWND g_wnd, hColls, hCollSearch, hItems, hAmount, hSearch, hDefs, hAddAmount, hStatus;
 static std::vector<int> g_defView;    // Indizes in g_defs, die der Filter zeigt
@@ -722,7 +898,8 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         hCollSearch = MakeCtl(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, 10, 30, 300, 24, ID_COLLSEARCH);
         hColls = MakeCtl(L"LISTBOX", L"", WS_BORDER | WS_VSCROLL | WS_HSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_TABSTOP, 10, 60, 300, 400, ID_COLLS);
         SendMessageW(hColls, LB_SETHORIZONTALEXTENT, 700, 0);
-        MakeCtl(L"BUTTON", L"Aktualisieren", BS_PUSHBUTTON | WS_TABSTOP, 10, 468, 120, 28, ID_REFRESH);
+        MakeCtl(L"BUTTON", L"Aktualisieren", BS_PUSHBUTTON | WS_TABSTOP, 10, 468, 110, 28, ID_REFRESH);
+        MakeCtl(L"BUTTON", L"Diagnose", BS_PUSHBUTTON | WS_TABSTOP, 126, 468, 90, 28, ID_DIAG);
 
         MakeCtl(L"STATIC", L"Items:", 0, 320, 10, 440, 18, 0);
         hItems = MakeCtl(WC_LISTVIEWW, L"", WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_TABSTOP, 320, 30, 440, 390, ID_ITEMS);
@@ -744,7 +921,7 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         hAddAmount = MakeCtl(L"EDIT", L"1", WS_BORDER | ES_NUMBER | WS_TABSTOP, 820, 428, 70, 24, ID_ADDAMOUNT);
         MakeCtl(L"BUTTON", L"Hinzuf\u00FCgen", BS_PUSHBUTTON | WS_TABSTOP, 898, 426, 122, 28, ID_ADD);
 
-        hStatus = MakeCtl(L"STATIC", L"", SS_LEFT, 140, 474, 880, 36, ID_STATUS);
+        hStatus = MakeCtl(L"STATIC", L"", SS_LEFT, 226, 474, 794, 36, ID_STATUS);
         PostMessageW(h, WM_COMMAND, ID_REFRESH, 0);
         return 0;
     }
@@ -759,6 +936,13 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_COMMAND: {
         int id = LOWORD(wp), code = HIWORD(wp);
         if (id == ID_REFRESH) { Refresh(); return 0; }
+        if (id == ID_DIAG) {
+            SetStatus(L"Diagnose l\u00E4uft \u2026");
+            std::wstring res;
+            if (!RunOnMain([&] { res = MT_Diagnose(); }, 120000)) res = L"Spiel antwortet nicht.";
+            SetStatus(res);
+            return 0;
+        }
         if (id == ID_COLLS && code == LBN_SELCHANGE) { ReloadStacks(); SetStatus(L""); return 0; }
         if (id == ID_COLLSEARCH && code == EN_CHANGE) { FillColls(); g_stacks.clear(); FillItems(); return 0; }
         if (id == ID_SEARCH && code == EN_CHANGE) { FillDefs(); return 0; }
