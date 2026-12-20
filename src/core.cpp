@@ -437,8 +437,8 @@ static int AddNew(Il2CppObject* coll, Il2CppObject* def, int amount) {
 
 // ---------------------------------------------------------------- Daten fuer die Oberflaeche
 struct CollEntry { Il2CppObject* coll; std::wstring label; };
-struct StackEntry { Il2CppObject* stack; std::wstring name; int amount; };
-struct DefEntry { Il2CppObject* def; std::wstring name; };
+struct StackEntry { Il2CppObject* stack; std::wstring name; std::wstring id; int amount; };
+struct DefEntry { Il2CppObject* def; std::wstring name; std::wstring id; };
 
 static std::vector<CollEntry> g_colls;
 static std::vector<StackEntry> g_stacks;
@@ -465,10 +465,31 @@ static bool StackInColl(Il2CppObject* coll, Il2CppObject* stack) {
     return false;
 }
 
-static std::wstring ItemName(Il2CppObject* item) {
+// Anzeigename (Spielsprache), falls das Spiel einen liefert. Sonst leer.
+static std::unordered_map<Il2CppObject*, std::wstring> g_nameCache;
+static std::wstring DisplayName(Il2CppObject* def) {
+    if (!def) return L"";
+    auto it = g_nameCache.find(def);
+    if (it != g_nameCache.end()) return it->second;
+    std::wstring res;
+    static const char* candidates[] = {"get_DisplayName", "GetDisplayName", "get_LocalizedName", "GetLocalizedName", "GetName"};
+    for (const char* c : candidates) {
+        const MethodInfo* m = FindMethod(il2cpp_object_get_class(def), c, 0);
+        if (!m) continue;
+        Il2CppClass* rk = il2cpp_class_from_type(il2cpp_method_get_return_type(m));
+        if (!rk || strcmp(il2cpp_class_get_name(rk), "String") != 0) continue;
+        bool ok; Il2CppObject* s = Call(m, def, {}, &ok);
+        if (ok && s) { res = StrW((Il2CppString*)s); if (!res.empty()) break; }
+    }
+    g_nameCache[def] = res;
+    return res;
+}
+
+static void ItemNames(Il2CppObject* item, std::wstring& name, std::wstring& id) {
     Il2CppObject* def = CallByName(item, "get_ItemDefinition");
-    std::wstring n = UnityName(def);
-    return n.empty() ? L"(unbekannt)" : n;
+    id = UnityName(def);
+    name = DisplayName(def);
+    if (id.empty()) id = L"(unbekannt)";
 }
 
 // Diese Funktionen laufen auf dem Haupt-Thread des Spiels.
@@ -481,18 +502,24 @@ static std::wstring MT_LoadInventories() {
         std::wstring owner = UnityName(go);
         for (Il2CppObject* c : ListItems(CallByName(inv, "get_ItemCollectionsReadOnly"))) {
             std::wstring cname = StrW((Il2CppString*)CallByName(c, "get_Name"));
+            std::wstring kind = W(il2cpp_class_get_name(il2cpp_object_get_class(c)));
             size_t n = CollectionStacks(c).size();
-            g_colls.push_back({c, owner + L"  \u203A  " + (cname.empty() ? L"(ohne Name)" : cname) +
-                                   L"  (" + std::to_wstring(n) + L")"});
+            std::wstring label = owner + L"  \u203A  " + (cname.empty() ? L"(ohne Name)" : cname) +
+                                 L"  (" + std::to_wstring(n) + L")";
+            if (kind != L"ItemCollection") label += L"  [" + kind + L"]";
+            g_colls.push_back({c, label});
         }
     }
     std::sort(g_colls.begin(), g_colls.end(), [](const CollEntry& a, const CollEntry& b) { return a.label < b.label; });
     if (g_defs.empty()) {
         for (Il2CppObject* d : FindAllDefinitions()) {
-            std::wstring n = UnityName(d);
-            if (!n.empty()) g_defs.push_back({d, n});
+            std::wstring id = UnityName(d);
+            if (!id.empty()) g_defs.push_back({d, DisplayName(d), id});
         }
-        std::sort(g_defs.begin(), g_defs.end(), [](const DefEntry& a, const DefEntry& b) { return _wcsicmp(a.name.c_str(), b.name.c_str()) < 0; });
+        std::sort(g_defs.begin(), g_defs.end(), [](const DefEntry& a, const DefEntry& b) {
+            const std::wstring& x = a.name.empty() ? a.id : a.name;
+            const std::wstring& y = b.name.empty() ? b.id : b.name;
+            return _wcsicmp(x.c_str(), y.c_str()) < 0; });
     }
     Log("%zu Sammlungen, %zu Item-Definitionen gefunden", g_colls.size(), g_defs.size());
     if (g_colls.empty())
@@ -506,9 +533,14 @@ static std::wstring MT_LoadStacks(Il2CppObject* coll) {
     for (Il2CppObject* s : CollectionStacks(coll)) {
         Il2CppObject* item = CallByName(s, "get_Item");
         if (!item) continue;
-        g_stacks.push_back({s, ItemName(item), StackAmount(s)});
+        StackEntry e{s, L"", L"", StackAmount(s)};
+        ItemNames(item, e.name, e.id);
+        g_stacks.push_back(e);
     }
-    std::sort(g_stacks.begin(), g_stacks.end(), [](const StackEntry& a, const StackEntry& b) { return _wcsicmp(a.name.c_str(), b.name.c_str()) < 0; });
+    std::sort(g_stacks.begin(), g_stacks.end(), [](const StackEntry& a, const StackEntry& b) {
+        const std::wstring& x = a.name.empty() ? a.id : a.name;
+        const std::wstring& y = b.name.empty() ? b.id : b.name;
+        return _wcsicmp(x.c_str(), y.c_str()) < 0; });
     return std::to_wstring(g_stacks.size()) + L" Eintr\u00E4ge.";
 }
 
@@ -614,11 +646,17 @@ static void FillItems() {
     ListView_DeleteAllItems(hItems);
     for (size_t i = 0; i < g_stacks.size(); i++) {
         LVITEMW it{}; it.mask = LVIF_TEXT; it.iItem = (int)i;
-        it.pszText = (LPWSTR)g_stacks[i].name.c_str();
+        const std::wstring& shown = g_stacks[i].name.empty() ? g_stacks[i].id : g_stacks[i].name;
+        it.pszText = (LPWSTR)shown.c_str();
         ListView_InsertItem(hItems, &it);
+        ListView_SetItemText(hItems, (int)i, 1, (LPWSTR)g_stacks[i].id.c_str());
         std::wstring a = std::to_wstring(g_stacks[i].amount);
-        ListView_SetItemText(hItems, (int)i, 1, (LPWSTR)a.c_str());
+        ListView_SetItemText(hItems, (int)i, 2, (LPWSTR)a.c_str());
     }
+}
+
+static std::wstring DefLabel(const DefEntry& d) {
+    return d.name.empty() ? d.id : d.name + L"  (" + d.id + L")";
 }
 
 static void FillDefs() {
@@ -626,7 +664,7 @@ static void FillDefs() {
     SendMessageW(hDefs, LB_RESETCONTENT, 0, 0);
     g_defView.clear();
     for (size_t i = 0; i < g_defs.size(); i++) {
-        const std::wstring& label = g_defs[i].name;
+        std::wstring label = DefLabel(g_defs[i]);
         if (!q.empty() && Lower(label).find(q) == std::wstring::npos) continue;
         g_defView.push_back((int)i);
         SendMessageW(hDefs, LB_ADDSTRING, 0, (LPARAM)label.c_str());
@@ -686,25 +724,27 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         SendMessageW(hColls, LB_SETHORIZONTALEXTENT, 700, 0);
         MakeCtl(L"BUTTON", L"Aktualisieren", BS_PUSHBUTTON | WS_TABSTOP, 10, 468, 120, 28, ID_REFRESH);
 
-        MakeCtl(L"STATIC", L"Items:", 0, 320, 10, 340, 18, 0);
-        hItems = MakeCtl(WC_LISTVIEWW, L"", WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_TABSTOP, 320, 30, 360, 390, ID_ITEMS);
+        MakeCtl(L"STATIC", L"Items:", 0, 320, 10, 440, 18, 0);
+        hItems = MakeCtl(WC_LISTVIEWW, L"", WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_TABSTOP, 320, 30, 440, 390, ID_ITEMS);
         ListView_SetExtendedListViewStyle(hItems, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
         LVCOLUMNW col{}; col.mask = LVCF_TEXT | LVCF_WIDTH;
-        col.pszText = (LPWSTR)L"Item"; col.cx = 250; ListView_InsertColumn(hItems, 0, &col);
-        col.pszText = (LPWSTR)L"Anzahl"; col.cx = 85; ListView_InsertColumn(hItems, 1, &col);
+        col.pszText = (LPWSTR)L"Name"; col.cx = 190; ListView_InsertColumn(hItems, 0, &col);
+        col.pszText = (LPWSTR)L"ID"; col.cx = 160; ListView_InsertColumn(hItems, 1, &col);
+        col.pszText = (LPWSTR)L"Anzahl"; col.cx = 65; ListView_InsertColumn(hItems, 2, &col);
         MakeCtl(L"STATIC", L"Neue Anzahl:", 0, 320, 432, 80, 18, 0);
         hAmount = MakeCtl(L"EDIT", L"", WS_BORDER | ES_NUMBER | WS_TABSTOP, 400, 428, 80, 24, ID_AMOUNT);
-        MakeCtl(L"BUTTON", L"Anzahl setzen", BS_PUSHBUTTON | WS_TABSTOP, 488, 426, 100, 28, ID_SETAMOUNT);
-        MakeCtl(L"BUTTON", L"L\u00F6schen", BS_PUSHBUTTON | WS_TABSTOP, 596, 426, 84, 28, ID_DELETE);
+        MakeCtl(L"BUTTON", L"Anzahl setzen", BS_PUSHBUTTON | WS_TABSTOP, 488, 426, 120, 28, ID_SETAMOUNT);
+        MakeCtl(L"BUTTON", L"L\u00F6schen", BS_PUSHBUTTON | WS_TABSTOP, 616, 426, 144, 28, ID_DELETE);
 
-        MakeCtl(L"STATIC", L"Item hinzuf\u00FCgen (suchen):", 0, 690, 10, 240, 18, 0);
-        hSearch = MakeCtl(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, 690, 30, 240, 24, ID_SEARCH);
-        hDefs = MakeCtl(L"LISTBOX", L"", WS_BORDER | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_TABSTOP, 690, 60, 240, 360, ID_DEFS);
-        MakeCtl(L"STATIC", L"Anzahl:", 0, 690, 432, 50, 18, 0);
-        hAddAmount = MakeCtl(L"EDIT", L"1", WS_BORDER | ES_NUMBER | WS_TABSTOP, 740, 428, 70, 24, ID_ADDAMOUNT);
-        MakeCtl(L"BUTTON", L"Hinzuf\u00FCgen", BS_PUSHBUTTON | WS_TABSTOP, 818, 426, 112, 28, ID_ADD);
+        MakeCtl(L"STATIC", L"Item hinzuf\u00FCgen (Name oder ID suchen):", 0, 770, 10, 250, 18, 0);
+        hSearch = MakeCtl(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, 770, 30, 250, 24, ID_SEARCH);
+        hDefs = MakeCtl(L"LISTBOX", L"", WS_BORDER | WS_VSCROLL | WS_HSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_TABSTOP, 770, 60, 250, 360, ID_DEFS);
+        SendMessageW(hDefs, LB_SETHORIZONTALEXTENT, 600, 0);
+        MakeCtl(L"STATIC", L"Anzahl:", 0, 770, 432, 50, 18, 0);
+        hAddAmount = MakeCtl(L"EDIT", L"1", WS_BORDER | ES_NUMBER | WS_TABSTOP, 820, 428, 70, 24, ID_ADDAMOUNT);
+        MakeCtl(L"BUTTON", L"Hinzuf\u00FCgen", BS_PUSHBUTTON | WS_TABSTOP, 898, 426, 122, 28, ID_ADD);
 
-        hStatus = MakeCtl(L"STATIC", L"", SS_LEFT, 140, 474, 790, 36, ID_STATUS);
+        hStatus = MakeCtl(L"STATIC", L"", SS_LEFT, 140, 474, 880, 36, ID_STATUS);
         PostMessageW(h, WM_COMMAND, ID_REFRESH, 0);
         return 0;
     }
@@ -732,7 +772,8 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 if (!ok) { SetStatus(L"Bitte eine Zahl zwischen 0 und 1'000'000 eingeben."); return 0; }
                 if (!RunOnMain([&] { res = (v == 0) ? MT_Delete(coll, st) : MT_SetAmount(coll, st, v); })) res = L"Spiel antwortet nicht.";
             } else {
-                std::wstring q = L"\u201E" + g_stacks[s].name + L"\u201C wirklich aus diesem Inventar l\u00F6schen?";
+                const std::wstring& nm = g_stacks[s].name.empty() ? g_stacks[s].id : g_stacks[s].name;
+                std::wstring q = L"\u201E" + nm + L"\u201C wirklich aus diesem Inventar l\u00F6schen?";
                 if (MessageBoxW(h, q.c_str(), L"Item l\u00F6schen", MB_YESNO | MB_ICONQUESTION) != IDYES) return 0;
                 if (!RunOnMain([&] { res = MT_Delete(coll, st); })) res = L"Spiel antwortet nicht.";
             }
@@ -789,7 +830,7 @@ static DWORD WINAPI TrainerThread(LPVOID) {
     wc.lpfnWndProc = TrainerProc; wc.hInstance = g_self; wc.lpszClassName = L"SMTrainerWnd";
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW); wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
     RegisterClassW(&wc);
-    RECT r{0, 0, 940, 515};
+    RECT r{0, 0, 1030, 515};
     AdjustWindowRect(&r, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, FALSE);
     HWND w = CreateWindowExW(WS_EX_TOPMOST, L"SMTrainerWnd", L"Survival Machine \u2013 Inventar-Editor",
                              WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,

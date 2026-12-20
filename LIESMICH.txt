@@ -7,7 +7,7 @@ Was er kann
   (Spieler-Inventar, Hotbar, Kisten, Fahrzeug- und Maschinen-Lager usw.)
 - Die Anzahl eines Items ändern (0 = löschen)
 - Items löschen
-- Beliebige Items hinzufügen (mit Suche nach dem internen Item-Namen)
+- Beliebige Items hinzufügen (Suche nach Name oder ID)
 - Suche in der Liste der Inventare und Lager
 
 Am Spielordner wird nichts verändert. Der Editor wird erst zur Laufzeit in das
