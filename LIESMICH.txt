@@ -8,6 +8,8 @@ Was er kann
 - Die Anzahl eines Items ändern (0 = löschen)
 - Items löschen
 - Beliebige Items hinzufügen (Suche nach Name oder ID)
+- "Finden": zeigt, in welchen Inventaren ein Item liegt
+- Spieler-Inventare, persönliche Truhen und das Lager stehen mit ★ ganz oben
 - Suche in der Liste der Inventare und Lager
 - Knopf "Diagnose": schreibt SMTrainer-Diagnose.txt mit dem internen Aufbau der
   Inventare. Liest nur, verändert nichts.
@@ -48,6 +50,11 @@ Wichtig
   %USERPROFILE%\AppData\LocalLow\<Studio>\SurvivalMachine
 - Nur für Einzelspieler oder für eigene Partien mit Freunden, die einverstanden
   sind (am besten als Host).
+- Änderungen laufen über die Netzwerk-Funktionen des Spiels. Im Koop am besten
+  als Host verwenden, dann übernehmen alle Spieler die Änderung.
+- Ausgerüstete Items (im Spiel mit "E" markiert) liegen in "Equippable Slots" und
+  "GearCollection". Diese besser nicht direkt bearbeiten, sondern Items nach
+  "Default" hinzufügen und im Spiel ausrüsten.
 - Wird ein Inventar neu aufgebaut (Laden, Sterben, Szenenwechsel), klicke auf
   "Aktualisieren".
 - Ein Virenscanner kann SMTrainer.exe melden, weil sich das Programm in ein anderes
