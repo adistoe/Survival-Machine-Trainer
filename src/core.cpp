@@ -503,22 +503,130 @@ static int NetAddNew(Il2CppObject* coll, Il2CppObject* def, int amount) {
     return (before >= 0 && after >= 0) ? after - before : n;
 }
 
-// Anzeigename (Spielsprache), falls das Spiel einen liefert. Sonst leer.
+static bool BoolCall(Il2CppObject* obj, const char* m);
+
+// ---------------------------------------------------------------- Anzeigenamen
+// Das Spiel uebersetzt Item-Namen ueber Unity Localization (LocalizeItemView). Wir lesen
+// dieselbe Einstellung (Attribut-Name, Schluessel-Format, Tabelle) aus einer Item-Anzeige
+// des Spiels und fragen die Uebersetzung genauso ab. Klappt das nicht, wird die ID lesbar gemacht.
+struct LocInfo {
+    bool tried = false, ok = false;
+    std::vector<uint8_t> tableRef;       // TableReference (struct)
+    std::wstring attrName, keyFormat;
+    bool underscores = false;
+    Il2CppClass* entryRefClass = nullptr;
+    Il2CppClass* locStringClass = nullptr;
+    const MethodInfo* entryFromString = nullptr;
+    const MethodInfo* lsCtor = nullptr;
+    const MethodInfo* lsGet = nullptr;
+    int logged = 0, fails = 0, hits = 0;
+} L;
+
+static void InitLocalization() {
+    if (L.tried) return;
+    L.tried = true;
+    Il2CppClass* liv = FindClass("Opsive.UltimateInventorySystem.Integrations.UnityLocalization", "LocalizeItemView");
+    L.entryRefClass = FindClass("UnityEngine.Localization.Tables", "TableEntryReference");
+    L.locStringClass = FindClass("UnityEngine.Localization", "LocalizedString");
+    if (!liv || !L.entryRefClass || !L.locStringClass || !A.resources) { Log("Lokalisierung: Klassen fehlen"); return; }
+    L.entryFromString = FindMethodPrefix(L.entryRefClass, "op_Implicit", {"String"});
+    L.lsCtor = FindMethodPrefix(L.locStringClass, ".ctor", {"TableReference", "TableEntryReference"});
+    L.lsGet = FindMethod(L.locStringClass, "GetLocalizedString", 0);
+    if (!L.entryFromString || !L.lsCtor || !L.lsGet) { Log("Lokalisierung: Methoden fehlen"); return; }
+    const MethodInfo* fa = FindMethod(A.resources, "FindObjectsOfTypeAll", 1, {"Type"});
+    for (Il2CppObject* o : ListItems(fa ? Call(fa, nullptr, {TypeObject(liv)}) : nullptr)) {
+        Il2CppObject* lse = CallByName(o, "get_LocalizeStringEvent");
+        Il2CppObject* ls = lse ? CallByName(lse, "get_StringReference") : nullptr;
+        bool ok; Il2CppObject* tr = ls ? CallByName(ls, "get_TableReference", {}, &ok) : nullptr;
+        if (!tr) continue;
+        uint32_t al; int32_t sz = il2cpp_class_value_size(il2cpp_object_get_class(tr), &al);
+        if (sz <= 0 || sz > 256) continue;
+        L.tableRef.assign((uint8_t*)il2cpp_object_unbox(tr), (uint8_t*)il2cpp_object_unbox(tr) + sz);
+        L.attrName = StrW((Il2CppString*)CallByName(o, "get_AttributeName"));
+        L.keyFormat = StrW((Il2CppString*)CallByName(o, "get_KeyFormat"));
+        L.underscores = BoolCall(o, "get_ReplaceWhiteSpaceWithUnderscores");
+        const MethodInfo* gtn = FindMethod(il2cpp_object_get_class(tr), "get_TableCollectionName", 0);
+        Il2CppObject* tname = gtn ? Call(gtn, il2cpp_object_unbox(tr), {}) : nullptr;   // Struct: unboxed aufrufen
+        Log("Lokalisierung: Tabelle=\"%s\" Attribut=\"%s\" Format=\"%s\" Unterstriche=%d",
+            Narrow(StrW((Il2CppString*)tname)).c_str(), Narrow(L.attrName).c_str(), Narrow(L.keyFormat).c_str(), (int)L.underscores);
+        L.ok = true;
+        break;
+    }
+    if (!L.ok) Log("Lokalisierung: keine Item-Anzeige mit Tabelle gefunden");
+}
+
+static std::wstring AttributeValue(Il2CppObject* def, const std::wstring& attr) {
+    const MethodInfo* tg = FindMethodPrefix(il2cpp_object_get_class(def), "TryGetAttribute", {"String"});
+    if (!tg) return L"";
+    Il2CppObject* attribute = nullptr;
+    bool inc = true, ok;
+    Il2CppString* an = il2cpp_string_new(Narrow(attr).c_str());
+    Il2CppObject* r = CallPrefix(tg, def, {an, &attribute, &inc}, &ok);
+    if (!ok || !r || !*(bool*)il2cpp_object_unbox(r) || !attribute) return L"";
+    for (const char* mn : {"GetValueAsObject", "get_ValueAsObject", "GetValue", "get_Value"}) {
+        const MethodInfo* m = FindMethod(il2cpp_object_get_class(attribute), mn, 0);
+        if (!m) continue;
+        Il2CppObject* v = Call(m, attribute, {}, &ok);
+        if (!ok || !v) continue;
+        if (!strcmp(il2cpp_class_get_name(il2cpp_object_get_class(v)), "String")) return StrW((Il2CppString*)v);
+        return StrW((Il2CppString*)CallByName(v, "ToString"));
+    }
+    if (L.logged++ < 1) {
+        std::string ms; void* it = nullptr;
+        for (Il2CppClass* c = il2cpp_object_get_class(attribute); c; c = il2cpp_class_get_parent(c)) {
+            it = nullptr;
+            while (const MethodInfo* m = il2cpp_class_get_methods(c, &it))
+                if (il2cpp_method_get_param_count(m) == 0) { ms += il2cpp_method_get_name(m); ms += " "; }
+        }
+        Log("Lokalisierung: Attributwert nicht lesbar (%s). Methoden: %s", ClassName(il2cpp_object_get_class(attribute)).c_str(), ms.c_str());
+    }
+    return L"";
+}
+
+static std::wstring Translate(Il2CppObject* def, const std::wstring& id) {
+    InitLocalization();
+    if (!L.ok) return L"";
+    std::wstring value = L.attrName.empty() ? id : AttributeValue(def, L.attrName);
+    if (value.empty()) value = id;
+    std::wstring key = L.keyFormat;
+    size_t p = key.find(L"{0}");
+    if (key.empty()) key = value; else if (p != std::wstring::npos) key.replace(p, 3, value);
+    if (L.underscores) for (auto& ch : key) if (ch == L' ') ch = L'_';
+    bool ok;
+    Il2CppObject* entry = Call(L.entryFromString, nullptr, {il2cpp_string_new(Narrow(key).c_str())}, &ok);
+    if (!ok || !entry) { if (++L.fails > 15 && L.hits == 0) L.ok = false; return L""; }
+    Il2CppObject* ls = il2cpp_object_new(L.locStringClass);
+    std::vector<uint8_t> tr = L.tableRef;
+    Call(L.lsCtor, ls, {tr.data(), il2cpp_object_unbox(entry)}, &ok);
+    if (!ok) { if (++L.fails > 15 && L.hits == 0) L.ok = false; return L""; }
+    Il2CppObject* s = Call(L.lsGet, ls, {}, &ok);
+    std::wstring res = ok ? StrW((Il2CppString*)s) : L"";
+    if (!ok && ++L.fails > 15 && L.hits == 0) { L.ok = false; Log("Lokalisierung abgeschaltet (nur Fehler)"); }
+    if (res.rfind(L"No translation found", 0) == 0 || res == key) res.clear();
+    if (!res.empty()) L.hits++;
+    if (L.logged < 4 && !res.empty()) { L.logged++; Log("Lokalisierung: %s -> %s", Narrow(key).c_str(), Narrow(res).c_str()); }
+    return res;
+}
+
+static std::wstring Prettify(const std::wstring& id) {
+    std::wstring out;
+    for (wchar_t ch : id) {
+        wchar_t c = (ch == L'_') ? L' ' : ch;
+        if (c == L' ' && (out.empty() || out.back() == L' ')) continue;
+        out += c;
+    }
+    while (!out.empty() && out.back() == L' ') out.pop_back();
+    return out;
+}
+
 static std::unordered_map<Il2CppObject*, std::wstring> g_nameCache;
 static std::wstring DisplayName(Il2CppObject* def) {
     if (!def) return L"";
     auto it = g_nameCache.find(def);
     if (it != g_nameCache.end()) return it->second;
-    std::wstring res;
-    static const char* candidates[] = {"get_DisplayName", "GetDisplayName", "get_LocalizedName", "GetLocalizedName", "GetName"};
-    for (const char* c : candidates) {
-        const MethodInfo* m = FindMethod(il2cpp_object_get_class(def), c, 0);
-        if (!m) continue;
-        Il2CppClass* rk = il2cpp_class_from_type(il2cpp_method_get_return_type(m));
-        if (!rk || strcmp(il2cpp_class_get_name(rk), "String") != 0) continue;
-        bool ok; Il2CppObject* s = Call(m, def, {}, &ok);
-        if (ok && s) { res = StrW((Il2CppString*)s); if (!res.empty()) break; }
-    }
+    std::wstring id = UnityName(def);
+    std::wstring res = Translate(def, id);
+    if (res.empty()) res = Prettify(id);
     g_nameCache[def] = res;
     return res;
 }
