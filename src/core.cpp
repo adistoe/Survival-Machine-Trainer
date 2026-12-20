@@ -772,6 +772,20 @@ static std::wstring MT_Delete(Il2CppObject* coll, Il2CppObject* stack) {
     return L"Gel\u00F6scht (" + std::to_wstring(removed) + L").";
 }
 
+// Liefert alle Sammlungen, die ein Item dieser Definition enthalten.
+static std::vector<std::pair<Il2CppObject*, int>> g_found;
+static std::wstring MT_Find(Il2CppObject* def) {
+    g_found.clear();
+    int total = 0;
+    for (auto& c : g_colls) {
+        int n = CollAmountOfDef(c.coll, def);
+        if (n > 0) { g_found.push_back({c.coll, n}); total += n; }
+    }
+    if (g_found.empty()) return L"\u201E" + DisplayName(def) + L"\u201C liegt in keinem geladenen Inventar.";
+    return L"\u201E" + DisplayName(def) + L"\u201C gefunden: " + std::to_wstring(total) + L" St\u00FCck in " +
+           std::to_wstring(g_found.size()) + L" Inventaren (links gefiltert, \u201EAktualisieren\u201C hebt den Filter auf).";
+}
+
 static std::wstring MT_AddNew(Il2CppObject* coll, Il2CppObject* def, int amount) {
     g_lastError.clear();
     if (!StillInGame(coll)) return L"Dieses Inventar existiert nicht mehr. Bitte \u201EAktualisieren\u201C.";
@@ -967,11 +981,12 @@ static bool RunOnMain(std::function<void()> fn, UINT timeoutMs = 15000) {
 // ---------------------------------------------------------------- Oberflaeche
 enum {
     ID_COLLS = 100, ID_ITEMS, ID_REFRESH, ID_AMOUNT, ID_SETAMOUNT, ID_DELETE,
-    ID_SEARCH, ID_DEFS, ID_ADDAMOUNT, ID_ADD, ID_STATUS, ID_COLLSEARCH, ID_DIAG, ID_RELOAD
+    ID_SEARCH, ID_DEFS, ID_ADDAMOUNT, ID_ADD, ID_STATUS, ID_COLLSEARCH, ID_DIAG, ID_RELOAD, ID_FIND
 };
 static HWND g_wnd, hColls, hCollSearch, hItems, hAmount, hSearch, hDefs, hAddAmount, hStatus;
 static std::vector<int> g_defView;    // Indizes in g_defs, die der Filter zeigt
 static std::vector<int> g_collView;   // Indizes in g_colls, die der Filter zeigt
+static bool g_findActive = false;     // linke Liste auf Fundorte eines Items beschraenkt
 static HFONT g_font;
 static const UINT WM_TRAINER_STOP = WM_APP + 0x3B0;
 
@@ -990,6 +1005,7 @@ static void FillColls() {
     g_collView.clear();
     for (size_t i = 0; i < g_colls.size(); i++) {
         if (!q.empty() && Lower(g_colls[i].label).find(q) == std::wstring::npos) continue;
+        if (g_findActive && std::none_of(g_found.begin(), g_found.end(), [&](auto& f) { return f.first == g_colls[i].coll; })) continue;
         g_collView.push_back((int)i);
         SendMessageW(hColls, LB_ADDSTRING, 0, (LPARAM)g_colls[i].label.c_str());
     }
@@ -1042,6 +1058,7 @@ static int ReadInt(HWND edit, bool& ok) {
 }
 
 static void Refresh() {
+    g_findActive = false;
     std::wstring msg;
     if (!RunOnMain([&] { msg = MT_LoadInventories(); })) msg = L"Spiel antwortet nicht (l\u00E4dt es gerade?).";
     FillColls(); FillDefs();
@@ -1095,9 +1112,10 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         hSearch = MakeCtl(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, 770, 30, 250, 24, ID_SEARCH);
         hDefs = MakeCtl(L"LISTBOX", L"", WS_BORDER | WS_VSCROLL | WS_HSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_TABSTOP, 770, 60, 250, 360, ID_DEFS);
         SendMessageW(hDefs, LB_SETHORIZONTALEXTENT, 600, 0);
-        MakeCtl(L"STATIC", L"Anzahl:", 0, 770, 432, 50, 18, 0);
-        hAddAmount = MakeCtl(L"EDIT", L"1", WS_BORDER | ES_NUMBER | WS_TABSTOP, 820, 428, 70, 24, ID_ADDAMOUNT);
-        MakeCtl(L"BUTTON", L"Hinzuf\u00FCgen", BS_PUSHBUTTON | WS_TABSTOP, 898, 426, 122, 28, ID_ADD);
+        MakeCtl(L"STATIC", L"Anzahl:", 0, 770, 432, 46, 18, 0);
+        hAddAmount = MakeCtl(L"EDIT", L"1", WS_BORDER | ES_NUMBER | WS_TABSTOP, 816, 428, 56, 24, ID_ADDAMOUNT);
+        MakeCtl(L"BUTTON", L"Hinzuf\u00FCgen", BS_PUSHBUTTON | WS_TABSTOP, 878, 426, 82, 28, ID_ADD);
+        MakeCtl(L"BUTTON", L"Finden", BS_PUSHBUTTON | WS_TABSTOP, 964, 426, 56, 28, ID_FIND);
 
         hStatus = MakeCtl(L"STATIC", L"", SS_LEFT, 302, 474, 718, 36, ID_STATUS);
         PostMessageW(h, WM_COMMAND, ID_REFRESH, 0);
@@ -1141,6 +1159,18 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 if (!RunOnMain([&] { res = MT_Delete(coll, st); })) res = L"Spiel antwortet nicht.";
             }
             ReloadStacks(s);
+            SetStatus(res);
+            return 0;
+        }
+        if (id == ID_FIND) {
+            int d = (int)SendMessageW(hDefs, LB_GETCURSEL, 0, 0);
+            if (d < 0 || d >= (int)g_defView.size()) { SetStatus(L"Bitte rechts ein Item ausw\u00E4hlen."); return 0; }
+            Il2CppObject* def = g_defs[g_defView[d]].def;
+            std::wstring res;
+            if (!RunOnMain([&] { res = MT_Find(def); }, 60000)) res = L"Spiel antwortet nicht.";
+            g_findActive = !g_found.empty();
+            SetWindowTextW(hCollSearch, L"");
+            FillColls(); g_stacks.clear(); FillItems();
             SetStatus(res);
             return 0;
         }
