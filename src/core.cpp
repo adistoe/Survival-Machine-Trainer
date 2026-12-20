@@ -637,7 +637,8 @@ static int CountStacks(Il2CppObject* coll) { return (int)CollectionStacks(coll).
 static void DumpFields(Il2CppObject* obj, const char* indent) {
     for (Il2CppClass* k = il2cpp_object_get_class(obj); k; k = il2cpp_class_get_parent(k)) {
         const char* kn = il2cpp_class_get_name(k);
-        if (!kn || !strcmp(kn, "Object") || !strcmp(kn, "MonoBehaviour") || !strcmp(kn, "Behaviour") || !strcmp(kn, "Component")) break;
+        if (!kn || !strcmp(kn, "Object") || !strcmp(kn, "MonoBehaviour") || !strcmp(kn, "Behaviour") || !strcmp(kn, "Component") ||
+            !strcmp(kn, "ScriptableObject")) break;
         void* it = nullptr;
         while (void* f = il2cpp_class_get_fields(k, &it)) {
             if (il2cpp_field_get_flags(f) & 0x10) continue;
@@ -677,7 +678,36 @@ static std::wstring MT_Diagnose() {
     g_diag = _wfopen(path, L"w");
     if (!g_diag) return L"Diagnose-Datei konnte nicht geschrieben werden.";
 
-    D("=== Laufzeit: Inventare ===");
+    D("\n=== Klassen ===");
+    size_t count = 0;
+    const Il2CppAssembly** asms = il2cpp_domain_get_assemblies(il2cpp_domain_get(), &count);
+    for (size_t a = 0; a < count; a++) {
+        const Il2CppImage* img = il2cpp_assembly_get_image(asms[a]);
+        const char* iname = il2cpp_image_get_name(img);
+        if (!iname) continue;
+        bool game = strstr(iname, "Assembly-CSharp") != nullptr;
+        bool uis = strstr(iname, "UltimateInventorySystem") != nullptr;
+        if (!game && !uis) continue;
+        D("\n##### %s", iname);
+        size_t n = il2cpp_image_get_class_count(img);
+        for (size_t i = 0; i < n; i++) {
+            Il2CppClass* k = il2cpp_image_get_class(img, i);
+            const char* kn = il2cpp_class_get_name(k);
+            if (!kn || kn[0] == '<' || strchr(kn, '`')) continue;   // generische Vorlagen nicht anfassen (Absturzgefahr)
+            bool want = NameHasAny(kn, {"Inventory", "ItemCollection", "Storage", "Chest", "Toolbar", "ToolBar",
+                                        "ItemStack", "Snapshot", "PlayerData", "Localiz", "ItemDefinition"});
+            if (uis) want = want && NameHasAny(kn, {"Inventory", "ItemCollection", "ItemStack", "ItemDefinition", "Localiz", "InventorySystemManager"});
+            if (!strcmp(kn, "InventorySystemManager")) want = true;
+            // Auch verschachtelte Klassen in generischen Vorlagen sind selbst generisch: ueberspringen.
+            bool generic = false;
+            for (Il2CppClass* o = k; o && !generic; o = il2cpp_class_get_declaring_type(o))
+                generic = il2cpp_class_is_generic(o) || strchr(il2cpp_class_get_name(o), '`');
+            if (want && !generic) DumpClass(k);
+        }
+    }
+
+    D("\n=== Laufzeit: Inventare ===");
+
     Il2CppClass* compK = A.component;
     for (Il2CppObject* inv : FindSceneObjects(A.inventory)) {
         Il2CppObject* go = CallByName(inv, "get_gameObject");
@@ -688,7 +718,8 @@ static std::wstring MT_Diagnose() {
                     for (Il2CppObject* c : ListItems(Call(gc, go, {TypeObject(compK)}))) {
                         Il2CppClass* ck = il2cpp_object_get_class(c);
                         std::string extra;
-                        for (const char* prop : {"get_HasStateAuthority", "get_HasInputAuthority", "get_IsProxy"}) {
+                        if (strcmp(il2cpp_class_get_name(ck), "NetworkObject") == 0)
+                        for (const char* prop : {"get_HasStateAuthority", "get_HasInputAuthority"}) {
                             const MethodInfo* pm = FindMethod(ck, prop, 0);
                             bool ok; Il2CppObject* r = pm ? Call(pm, c, {}, &ok) : nullptr;
                             if (r) extra += std::string(" ") + (prop + 4) + "=" + (*(bool*)il2cpp_object_unbox(r) ? "true" : "false");
@@ -712,50 +743,9 @@ static std::wstring MT_Diagnose() {
     for (auto& d : g_defs) {
         if (shown++ >= 3) break;
         D("\nDEFINITION %s (%s)", Narrow(d.id).c_str(), ClassName(il2cpp_object_get_class(d.def)).c_str());
-        for (Il2CppClass* k = il2cpp_object_get_class(d.def); k && k != A.unityObject; k = il2cpp_class_get_parent(k)) {
-            void* it = nullptr;
-            while (const MethodInfo* m = il2cpp_class_get_methods(k, &it)) {
-                const char* mn = il2cpp_method_get_name(m);
-                if (il2cpp_method_get_param_count(m) != 0 || (il2cpp_method_get_flags(m, nullptr) & 0x10)) continue;
-                if (!strstr(mn, "Name") && !strstr(mn, "Attribute") && !strstr(mn, "Category") && !strstr(mn, "ID")) continue;
-                Il2CppClass* rk = il2cpp_class_from_type(il2cpp_method_get_return_type(m));
-                if (!rk) continue;
-                const char* rn = il2cpp_class_get_name(rk);
-                bool ok; Il2CppObject* r = nullptr;
-                if (!strcmp(rn, "String") || !strcmp(rn, "UInt32") || !strcmp(rn, "Int32")) r = Call(m, d.def, {}, &ok);
-                std::string val;
-                if (r && !strcmp(rn, "String")) val = "\"" + Narrow(StrW((Il2CppString*)r)) + "\"";
-                else if (r && !strcmp(rn, "UInt32")) val = std::to_string(*(uint32_t*)il2cpp_object_unbox(r));
-                else if (r && !strcmp(rn, "Int32")) val = std::to_string(*(int32_t*)il2cpp_object_unbox(r));
-                D("  %s() : %s %s", mn, ClassName(rk).c_str(), val.c_str());
-            }
-        }
         DumpFields(d.def, "    ");
     }
 
-    D("\n=== Klassen ===");
-    size_t count = 0;
-    const Il2CppAssembly** asms = il2cpp_domain_get_assemblies(il2cpp_domain_get(), &count);
-    for (size_t a = 0; a < count; a++) {
-        const Il2CppImage* img = il2cpp_assembly_get_image(asms[a]);
-        const char* iname = il2cpp_image_get_name(img);
-        if (!iname) continue;
-        bool game = strstr(iname, "Assembly-CSharp") != nullptr;
-        bool uis = strstr(iname, "UltimateInventorySystem") != nullptr;
-        if (!game && !uis) continue;
-        D("\n##### %s", iname);
-        size_t n = il2cpp_image_get_class_count(img);
-        for (size_t i = 0; i < n; i++) {
-            Il2CppClass* k = il2cpp_image_get_class(img, i);
-            const char* kn = il2cpp_class_get_name(k);
-            if (!kn || kn[0] == '<') continue;
-            bool want = NameHasAny(kn, {"Inventory", "ItemCollection", "Storage", "Chest", "Toolbar", "ToolBar",
-                                        "ItemStack", "Snapshot", "PlayerData", "Localiz", "ItemDefinition"});
-            if (uis) want = want && NameHasAny(kn, {"Inventory", "ItemCollection", "ItemStack", "ItemDefinition", "Localiz", "InventorySystemManager"});
-            if (!strcmp(kn, "InventorySystemManager")) want = true;
-            if (want) DumpClass(k);
-        }
-    }
     fclose(g_diag); g_diag = nullptr;
     Log("Diagnose geschrieben");
     return L"Diagnose gespeichert: SMTrainer-Diagnose.txt (neben SMTrainerCore.dll).";
