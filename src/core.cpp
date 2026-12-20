@@ -1,7 +1,7 @@
-// SMTrainerCore.dll - Inventar-Editor fuer Survival Machine.
-// Wird zur Laufzeit in das Spiel geladen. Veraendert keine Dateien des Spiels.
-// Alle Zugriffe auf Spielobjekte laufen auf dem Haupt-Thread des Spiels
-// (ueber eine Fenster-Nachricht an das Unity-Fenster).
+// SMTrainerCore.dll - inventory editor for Survival Machine.
+// Loaded into the running game. Does not modify any game files.
+// All access to game objects runs on the game's main thread
+// (via a window message to the Unity window, see SMTrainerLoader.dll).
 
 #define UNICODE
 #define _UNICODE
@@ -19,7 +19,7 @@
 #include "il2cpp_api.h"
 #include "loader_api.h"
 
-// ---------------------------------------------------------------- API laden
+// ---------------------------------------------------------------- API loading
 #define IL2CPP_DEF(ret, name, args) name##_t name = nullptr;
 IL2CPP_FUNCS(IL2CPP_DEF)
 #undef IL2CPP_DEF
@@ -57,7 +57,7 @@ static std::string Narrow(const std::wstring& w) {
     return s;
 }
 
-// ---------------------------------------------------------------- IL2CPP-Helfer
+// ---------------------------------------------------------------- IL2CPP helpers
 static std::wstring StrW(Il2CppString* s) {
     if (!s) return L"";
     int32_t n = il2cpp_string_length(s);
@@ -73,7 +73,7 @@ static std::string ClassName(Il2CppClass* k) {
     return ns.empty() ? n : ns + "." + n;
 }
 
-// Sucht eine Klasse in allen geladenen Assemblies. nsPrefix filtert den Namespace (leer = egal).
+// Finds a class in all loaded assemblies. nsPrefix filters the namespace (empty = any).
 static Il2CppClass* FindClass(const char* nsPrefix, const char* name) {
     size_t count = 0;
     const Il2CppAssembly** asms = il2cpp_domain_get_assemblies(il2cpp_domain_get(), &count);
@@ -108,9 +108,9 @@ static bool EndsWith(const char* s, const char* suffix) {
     return a >= b && strcmp(s + a - b, suffix) == 0;
 }
 
-// Sucht eine Methode in der Klasse und ihren Basisklassen (die abgeleitetste zuerst,
-// damit ueberschriebene virtuelle Methoden korrekt getroffen werden).
-// paramTypes: erwartete Klassennamen der Parameter (nullptr-Eintrag = egal).
+// Finds a method in the class and its base classes (most derived first,
+// so that overridden virtual methods are resolved correctly).
+// paramTypes: expected class names of the parameters (nullptr entry = any).
 static const MethodInfo* FindMethod(Il2CppClass* k, const char* name, int argc,
                                     std::vector<const char*> paramTypes = {},
                                     bool suffixMatch = false) {
@@ -135,8 +135,8 @@ static const MethodInfo* FindMethod(Il2CppClass* k, const char* name, int argc,
 
 static std::string g_lastError;
 
-// Sucht eine Methode, deren erste Parameter zu prefixTypes passen. Weitere (optionale)
-// Parameter sind erlaubt; bevorzugt wird die Variante mit den wenigsten Parametern.
+// Finds a method whose leading parameters match prefixTypes. Additional (optional)
+// parameters are allowed; the overload with the fewest parameters is preferred.
 static const MethodInfo* FindMethodPrefix(Il2CppClass* k, const char* name, std::vector<const char*> prefixTypes) {
     const MethodInfo* best = nullptr;
     uint32_t bestCount = 0xFFFFFFFF;
@@ -152,15 +152,15 @@ static const MethodInfo* FindMethodPrefix(Il2CppClass* k, const char* name, std:
                 if (ParamClassName(m, (uint32_t)i) != prefixTypes[i]) { ok = false; break; }
             if (ok && pc < bestCount) { best = m; bestCount = pc; }
         }
-        if (best) return best;   // abgeleitetste Klasse gewinnt
+        if (best) return best;   // most derived class wins
     }
     return best;
 }
 
 static Il2CppObject* Call(const MethodInfo* m, void* obj, std::vector<void*> args, bool* ok);
 
-// Ruft eine per FindMethodPrefix gefundene Methode auf und fuellt optionale Parameter
-// mit Standardwerten (null bzw. 0/false).
+// Calls a method found via FindMethodPrefix and fills optional parameters
+// with default values (null or 0/false).
 static Il2CppObject* CallPrefix(const MethodInfo* m, void* obj, std::vector<void*> args, bool* ok) {
     static uint8_t zeros[8][64];
     uint32_t pc = il2cpp_method_get_param_count(m);
@@ -184,10 +184,10 @@ static std::string ExceptionText(Il2CppObject* exc) {
     return s;
 }
 
-// Ruft eine Methode auf. Fehler (Exceptions aus dem Spiel) landen in g_lastError.
+// Invokes a method. Errors (managed exceptions from the game) end up in g_lastError.
 static Il2CppObject* Call(const MethodInfo* m, void* obj, std::vector<void*> args, bool* ok = nullptr) {
     if (ok) *ok = false;
-    if (!m) { g_lastError = "Methode nicht gefunden"; return nullptr; }
+    if (!m) { g_lastError = "method not found"; return nullptr; }
     Il2CppObject* exc = nullptr;
     Il2CppObject* r = il2cpp_runtime_invoke(m, obj, args.empty() ? nullptr : args.data(), &exc);
     if (exc) {
@@ -199,12 +199,12 @@ static Il2CppObject* Call(const MethodInfo* m, void* obj, std::vector<void*> arg
     return r;
 }
 
-// Ruft eine Instanzmethode ueber den Namen auf der Laufzeitklasse des Objekts auf.
+// Invokes an instance method by name on the object's runtime class.
 static Il2CppObject* CallByName(Il2CppObject* obj, const char* name, std::vector<void*> args = {}, bool* ok = nullptr) {
     if (ok) *ok = false;
-    if (!obj) { g_lastError = std::string(name) + ": Objekt ist null"; return nullptr; }
+    if (!obj) { g_lastError = std::string(name) + ": object is null"; return nullptr; }
     const MethodInfo* m = FindMethod(il2cpp_object_get_class(obj), name, (int)args.size());
-    if (!m) { g_lastError = std::string("Methode fehlt: ") + name + " auf " + ClassName(il2cpp_object_get_class(obj)); return nullptr; }
+    if (!m) { g_lastError = std::string("missing method: ") + name + " on " + ClassName(il2cpp_object_get_class(obj)); return nullptr; }
     return Call(m, obj, args, ok);
 }
 
@@ -212,7 +212,7 @@ static int UnboxInt(Il2CppObject* boxed, int def = 0) {
     return boxed ? *(int32_t*)il2cpp_object_unbox(boxed) : def;
 }
 
-// Liest IReadOnlyList / List / ResizableArray / Array in einen Vektor.
+// Reads an IReadOnlyList / List / ResizableArray / array into a vector.
 static std::vector<Il2CppObject*> ListItems(Il2CppObject* list) {
     std::vector<Il2CppObject*> out;
     if (!list) return out;
@@ -227,10 +227,10 @@ static std::vector<Il2CppObject*> ListItems(Il2CppObject* list) {
     const MethodInfo* cnt = FindMethod(k, "get_Count", 0, {}, true);
     const MethodInfo* itm = FindMethod(k, "get_Item", 1, {}, true);
     if (!cnt || !itm) {
-        // Notfalls ToArray()
+        // Last resort: ToArray()
         const MethodInfo* ta = FindMethod(k, "ToArray", 0);
         if (ta) return ListItems(Call(ta, list, {}));
-        Log("ListItems: unbekannter Listentyp %s", ClassName(k).c_str());
+        Log("ListItems: unknown list type %s", ClassName(k).c_str());
         return out;
     }
     int n = UnboxInt(Call(cnt, list, {}));
@@ -242,7 +242,7 @@ static std::vector<Il2CppObject*> ListItems(Il2CppObject* list) {
     return out;
 }
 
-// ---------------------------------------------------------------- Spiel-Modell
+// ---------------------------------------------------------------- Game model
 struct Api {
     bool ready = false;
     Il2CppClass* inventory = nullptr;     // Opsive ... Inventory
@@ -272,15 +272,15 @@ static bool InitApi(std::string& err) {
     A.component = FindClass("UnityEngine", "Component");
     A.resources = FindClass("UnityEngine", "Resources");
     A.gameObject = FindClass("UnityEngine", "GameObject");
-    Log("Klassen: Inventory=%p ItemCollection=%p ItemInfo=%p ItemAmount=%p ItemDefinition=%p Manager=%p Object=%p",
+    Log("Classes: Inventory=%p ItemCollection=%p ItemInfo=%p ItemAmount=%p ItemDefinition=%p Manager=%p Object=%p",
         A.inventory, A.itemCollection, A.itemInfo, A.itemAmount, A.itemDefinition, A.manager, A.unityObject);
     if (!A.inventory || !A.itemInfo || !A.itemDefinition || !A.unityObject) {
-        err = "Inventar-Klassen nicht gefunden (Spiel-Update?). Details im Log.";
+        err = "Inventory classes not found (game update?). See the log for details.";
         return false;
     }
     A.ready = true;
     auto has = [](Il2CppClass* k, const char* n, std::vector<const char*> p) { return k && FindMethodPrefix(k, n, p) ? "ja" : "NEIN"; };
-    Log("Methoden: AddItem=%s RemoveItem=%s GetAllItemStacks=%s CreateItem=%s ItemInfo(Item,Int32)=%s ItemInfo(Int32,Item)=%s FindObjectsByType=%s",
+    Log("Methods: AddItem=%s RemoveItem=%s GetAllItemStacks=%s CreateItem=%s ItemInfo(Item,Int32)=%s ItemInfo(Int32,Item)=%s FindObjectsByType=%s",
         has(A.itemCollection, "AddItem", {"ItemInfo"}), has(A.itemCollection, "RemoveItem", {"ItemInfo"}),
         has(A.itemCollection, "GetAllItemStacks", {}), has(A.manager, "CreateItem", {"ItemDefinition"}),
         has(A.itemInfo, ".ctor", {"Item", "Int32"}), has(A.itemInfo, ".ctor", {"Int32", "Item"}),
@@ -299,7 +299,7 @@ static std::wstring UnityName(Il2CppObject* obj) {
     return StrW((Il2CppString*)s);
 }
 
-// Alle aktiven Objekte eines Typs in der Szene.
+// All active objects of a type in the scene.
 static std::vector<Il2CppObject*> FindSceneObjects(Il2CppClass* k) {
     Il2CppObject* t = TypeObject(k);
     // Unity 6: FindObjectsByType(Type, FindObjectsSortMode)
@@ -317,7 +317,7 @@ static std::vector<Il2CppObject*> FindSceneObjects(Il2CppClass* k) {
         bool ok; Il2CppObject* r = Call(m, nullptr, {t, &inc}, &ok);
         if (ok) return ListItems(r);
     }
-    // Fallback: alle geladenen Objekte, nur solche, die in der Szene aktiv sind.
+    // Fallback: all loaded objects, keeping only those active in the scene.
     std::vector<Il2CppObject*> out;
     if (A.resources) {
         if (const MethodInfo* m = FindMethod(A.resources, "FindObjectsOfTypeAll", 1, {"Type"})) {
@@ -331,7 +331,7 @@ static std::vector<Il2CppObject*> FindSceneObjects(Il2CppClass* k) {
     return out;
 }
 
-// Alle geladenen Item-Definitionen (ScriptableObjects).
+// All loaded item definitions (ScriptableObjects).
 static std::vector<Il2CppObject*> FindAllDefinitions() {
     Il2CppObject* t = TypeObject(A.itemDefinition);
     if (A.resources) {
@@ -343,11 +343,11 @@ static std::vector<Il2CppObject*> FindAllDefinitions() {
     return FindSceneObjects(A.itemDefinition);
 }
 
-// Baut ein ItemInfo(item, amount) im Puffer buf.
+// Builds an ItemInfo(item, amount) in the buffer buf.
 static bool MakeItemInfo(Il2CppObject* item, int amount, std::vector<uint8_t>& buf) {
     uint32_t align = 0;
     int32_t size = il2cpp_class_value_size(A.itemInfo, &align);
-    if (size <= 0 || size > 4096) { g_lastError = "ItemInfo-Groesse unbekannt"; return false; }
+    if (size <= 0 || size > 4096) { g_lastError = "unknown ItemInfo size"; return false; }
     buf.assign((size_t)size, 0);
     int32_t amt = amount;
     if (const MethodInfo* c = FindMethodPrefix(A.itemInfo, ".ctor", {"Item", "Int32"})) {
@@ -369,7 +369,7 @@ static bool MakeItemInfo(Il2CppObject* item, int amount, std::vector<uint8_t>& b
             }
         }
     }
-    g_lastError = "Kein passender ItemInfo-Konstruktor gefunden";
+    g_lastError = "no matching ItemInfo constructor found";
     return false;
 }
 
@@ -386,8 +386,8 @@ static std::vector<Il2CppObject*> CollectionStacks(Il2CppObject* coll) {
     return ListItems(CallByName(coll, "GetAllItemStacks"));
 }
 
-// Fuegt einer Sammlung Items hinzu. stackTarget darf null sein. Liefert die hinzugefuegte Menge.
-// ---------------------------------------------------------------- Daten fuer die Oberflaeche
+// 
+// ---------------------------------------------------------------- Data for the UI
 struct CollEntry { Il2CppObject* coll; std::wstring label; };
 struct StackEntry { Il2CppObject* stack; std::wstring name; std::wstring id; int amount; float dur = -1, maxDur = 0; };
 struct DefEntry { Il2CppObject* def; std::wstring name; std::wstring id; };
@@ -405,7 +405,7 @@ static std::wstring W(const std::string& s) {
 }
 
 static bool StillInGame(Il2CppObject* coll) {
-    // Prueft, ob die Sammlung noch zu einem aktiven Inventar gehoert (Schutz vor veralteten Zeigern).
+    // Checks that the collection still belongs to an active inventory (guards against stale pointers).
     for (Il2CppObject* inv : FindSceneObjects(A.inventory))
         for (Il2CppObject* c : ListItems(CallByName(inv, "get_ItemCollectionsReadOnly")))
             if (c == coll) return true;
@@ -417,10 +417,10 @@ static bool StackInColl(Il2CppObject* coll, Il2CppObject* stack) {
     return false;
 }
 
-// ---------------------------------------------------------------- Netzwerk-Inventarfunktionen
-// Survival Machine synchronisiert Inventare ueber Photon Fusion. Die Standard-Funktionen
-// (AddItem/RemoveItem) wurden vom Spiel durch "...Networked"-Varianten ersetzt, die die
-// Aenderung an alle Mitspieler verteilen. Nur diese werden hier benutzt.
+// ---------------------------------------------------------------- Networked inventory functions
+// Survival Machine synchronizes inventories via Photon Fusion. The standard functions
+// (AddItem/RemoveItem) were replaced by the game with "...Networked" variants that
+// distribute the change to all players. Those are used for shared/remote inventories.
 
 static int CollAmountOfDef(Il2CppObject* coll, Il2CppObject* def) {
     const MethodInfo* m = FindMethodPrefix(il2cpp_object_get_class(coll), "GetItemAmount", {"ItemDefinition", "Boolean", "Boolean"});
@@ -435,9 +435,9 @@ static bool IsUniqueDef(Il2CppObject* def) {
     return ok && r && *(bool*)il2cpp_object_unbox(r);
 }
 
-// Inventare, die dem lokalen Spieler gehoeren (eigenes Inventar, eigene Truhe). Fuer diese
-// werden die lokalen Funktionen benutzt: Die Netzwerk-Varianten schicken die Aenderung sonst
-// auch an Mitspieler, deren Spiel sie in ihr eigenes Inventar eintraegt.
+// Inventories owned by the local player (own inventory, own chest). For these
+// the local functions are used: otherwise the networked variants also send the change
+// to other players, whose game applies it to their own inventory.
 #include <unordered_set>
 static std::unordered_set<Il2CppObject*> g_localInvs;
 static bool IsLocalColl(Il2CppObject* coll) {
@@ -447,19 +447,19 @@ static bool IsLocalColl(Il2CppObject* coll) {
 
 static Il2CppObject* CreateItemFor(Il2CppObject* def) {
     const MethodInfo* m = A.manager ? FindMethodPrefix(A.manager, "CreateItem", {"ItemDefinition"}) : nullptr;
-    if (!m) { g_lastError = "CreateItem nicht gefunden"; return nullptr; }
+    if (!m) { g_lastError = "CreateItem not found"; return nullptr; }
     bool ok; return CallPrefix(m, nullptr, {def}, &ok);
 }
 
 static bool LocalAdd(Il2CppObject* coll, Il2CppObject* item, int amount) {
     const MethodInfo* m = FindMethodPrefix(il2cpp_object_get_class(coll), "AddItemLocally", {"Item", "Int32"});
-    if (!m) { g_lastError = "AddItemLocally(Item, Int32) nicht gefunden"; return false; }
+    if (!m) { g_lastError = "AddItemLocally(Item, Int32) not found"; return false; }
     int32_t a = amount; bool ok;
     Call(m, coll, {item, &a}, &ok);
     return ok;
 }
 
-// Erhoeht die Menge eines vorhandenen Items. Liefert die tatsaechlich hinzugefuegte Menge.
+// Increases the amount of an existing item. Returns the amount actually added.
 static int NetAddItem(Il2CppObject* coll, Il2CppObject* item, int amount) {
     Il2CppObject* def = CallByName(item, "get_ItemDefinition");
     int before = def ? CollAmountOfDef(coll, def) : -1;
@@ -469,7 +469,7 @@ static int NetAddItem(Il2CppObject* coll, Il2CppObject* item, int amount) {
     else if (const MethodInfo* m = FindMethodPrefix(k, "AddItemNetworked", {"Item", "Int32"})) {
         int32_t a = amount;
         Call(m, coll, {item, &a}, &ok);
-    } else { g_lastError = "AddItemNetworked(Item, Int32) nicht gefunden"; return 0; }
+    } else { g_lastError = "AddItemNetworked(Item, Int32) not found"; return 0; }
     if (!ok) return 0;
     int after = def ? CollAmountOfDef(coll, def) : -1;
     return (before >= 0 && after >= 0) ? after - before : amount;
@@ -479,7 +479,7 @@ static int NetRemoveItem(Il2CppObject* coll, Il2CppObject* item, int amount) {
     Il2CppClass* k = il2cpp_object_get_class(coll);
     const char* fn = IsLocalColl(coll) ? "RemoveItemLocally" : "RemoveItemNetworked";
     const MethodInfo* m = FindMethodPrefix(k, fn, {"Item", "Int32"});
-    if (!m) { g_lastError = std::string(fn) + "(Item, Int32) nicht gefunden"; return 0; }
+    if (!m) { g_lastError = std::string(fn) + "(Item, Int32) not found"; return 0; }
     int32_t a = amount;
     bool ok; Il2CppObject* r = Call(m, coll, {item, &a}, &ok);
     return ok ? ItemInfoAmount(r) : 0;
@@ -495,7 +495,7 @@ static float DefaultDurability(Il2CppObject* def) {
     return 100.0f;
 }
 
-// Neue Items einer Definition hinzufuegen (stapelbar oder Einzelstuecke).
+// Adds new items of a definition (stackable or unique).
 static int NetAddNew(Il2CppObject* coll, Il2CppObject* def, int amount) {
     Il2CppClass* k = il2cpp_object_get_class(coll);
     int before = CollAmountOfDef(coll, def);
@@ -522,12 +522,12 @@ static int NetAddNew(Il2CppObject* coll, Il2CppObject* def, int amount) {
             int after = CollAmountOfDef(coll, def);
             if (ok && before >= 0) return std::max(0, after - before);
         }
-        if (g_lastError.empty()) g_lastError = "Spiel hat abgelehnt (Lager voll?)";
+        if (g_lastError.empty()) g_lastError = "rejected by the game (storage full?)";
         return 0;
     }
-    // Einzelstuecke (Werkzeuge, Waffen ...) einzeln erzeugen.
+    // Create unique items (tools, weapons ...) one by one.
     const MethodInfo* m = FindMethodPrefix(k, "CreateNewUniqueItemNetworked", {"ItemDefinition", "Single", "Boolean"});
-    if (!m) { g_lastError = "CreateNewUniqueItemNetworked nicht gefunden"; return 0; }
+    if (!m) { g_lastError = "CreateNewUniqueItemNetworked not found"; return 0; }
     float dur = DefaultDurability(def);
     int n = std::min(amount, 200);
     for (int i = 0; i < n; i++) {
@@ -544,10 +544,10 @@ static std::string Lower8(std::string s) { for (auto& c : s) c = (char)tolower((
 static float GetDur(Il2CppObject* item);
 static float MaxDurFor(Il2CppObject* item, Il2CppObject* def);
 
-// ---------------------------------------------------------------- Anzeigenamen
-// Das Spiel uebersetzt Item-Namen ueber Unity Localization (LocalizeItemView). Wir lesen
-// dieselbe Einstellung (Attribut-Name, Schluessel-Format, Tabelle) aus einer Item-Anzeige
-// des Spiels und fragen die Uebersetzung genauso ab. Klappt das nicht, wird die ID lesbar gemacht.
+// ---------------------------------------------------------------- Display names
+// The game translates item names via Unity Localization (LocalizeItemView). We read
+// the same settings (attribute name, key format, table) from one of the game's item views
+// and query the translation the same way. If that fails, the ID is made readable instead.
 struct LocInfo {
     bool tried = false, ok = false;
     std::vector<uint8_t> tableRef;       // TableReference (struct)
@@ -567,11 +567,11 @@ static void InitLocalization() {
     Il2CppClass* liv = FindClass("Opsive.UltimateInventorySystem.Integrations.UnityLocalization", "LocalizeItemView");
     L.entryRefClass = FindClass("UnityEngine.Localization.Tables", "TableEntryReference");
     L.locStringClass = FindClass("UnityEngine.Localization", "LocalizedString");
-    if (!liv || !L.entryRefClass || !L.locStringClass || !A.resources) { Log("Lokalisierung: Klassen fehlen"); return; }
+    if (!liv || !L.entryRefClass || !L.locStringClass || !A.resources) { Log("Localization: classes missing"); return; }
     L.entryFromString = FindMethodPrefix(L.entryRefClass, "op_Implicit", {"String"});
     L.lsCtor = FindMethodPrefix(L.locStringClass, ".ctor", {"TableReference", "TableEntryReference"});
     L.lsGet = FindMethod(L.locStringClass, "GetLocalizedString", 0);
-    if (!L.entryFromString || !L.lsCtor || !L.lsGet) { Log("Lokalisierung: Methoden fehlen"); return; }
+    if (!L.entryFromString || !L.lsCtor || !L.lsGet) { Log("Localization: methods missing"); return; }
     const MethodInfo* fa = FindMethod(A.resources, "FindObjectsOfTypeAll", 1, {"Type"});
     for (Il2CppObject* o : ListItems(fa ? Call(fa, nullptr, {TypeObject(liv)}) : nullptr)) {
         Il2CppObject* lse = CallByName(o, "get_LocalizeStringEvent");
@@ -585,13 +585,13 @@ static void InitLocalization() {
         L.keyFormat = StrW((Il2CppString*)CallByName(o, "get_KeyFormat"));
         L.underscores = BoolCall(o, "get_ReplaceWhiteSpaceWithUnderscores");
         const MethodInfo* gtn = FindMethod(il2cpp_object_get_class(tr), "get_TableCollectionName", 0);
-        Il2CppObject* tname = gtn ? Call(gtn, il2cpp_object_unbox(tr), {}) : nullptr;   // Struct: unboxed aufrufen
-        Log("Lokalisierung: Tabelle=\"%s\" Attribut=\"%s\" Format=\"%s\" Unterstriche=%d",
+        Il2CppObject* tname = gtn ? Call(gtn, il2cpp_object_unbox(tr), {}) : nullptr;   // struct: call with the unboxed pointer
+        Log("Localization: table=\"%s\" attribute=\"%s\" format=\"%s\" underscores=%d",
             Narrow(StrW((Il2CppString*)tname)).c_str(), Narrow(L.attrName).c_str(), Narrow(L.keyFormat).c_str(), (int)L.underscores);
         L.ok = true;
         break;
     }
-    if (!L.ok) Log("Lokalisierung: keine Item-Anzeige mit Tabelle gefunden");
+    if (!L.ok) Log("Localization: no item view with a string table found");
 }
 
 static std::wstring AttributeValue(Il2CppObject* def, const std::wstring& attr) {
@@ -617,12 +617,12 @@ static std::wstring AttributeValue(Il2CppObject* def, const std::wstring& attr) 
             while (const MethodInfo* m = il2cpp_class_get_methods(c, &it))
                 if (il2cpp_method_get_param_count(m) == 0) { ms += il2cpp_method_get_name(m); ms += " "; }
         }
-        Log("Lokalisierung: Attributwert nicht lesbar (%s). Methoden: %s", ClassName(il2cpp_object_get_class(attribute)).c_str(), ms.c_str());
+        Log("Localization: attribute value not readable (%s). Methods: %s", ClassName(il2cpp_object_get_class(attribute)).c_str(), ms.c_str());
     }
     return L"";
 }
 
-// Sprache der Namen: 0 = wie im Spiel, 1 = Deutsch, 2 = Englisch
+// Language of the names: 0 = as in game, 1 = German, 2 = English
 static int g_lang = 0;
 static Il2CppObject* g_localeOverride = nullptr;
 static bool g_localeLogged = false;
@@ -631,7 +631,7 @@ static Il2CppObject* FindLocale(const char* prefix) {
     Il2CppClass* lsc = FindClass("UnityEngine.Localization.Settings", "LocalizationSettings");
     const MethodInfo* gal = lsc ? FindMethod(lsc, "get_AvailableLocales", 0) : nullptr;
     bool ok; Il2CppObject* prov = gal ? Call(gal, nullptr, {}, &ok) : nullptr;
-    if (!prov) { Log("Sprachen: AvailableLocales nicht gefunden"); return nullptr; }
+    if (!prov) { Log("Languages: AvailableLocales not found"); return nullptr; }
     std::string all;
     Il2CppObject* hit = nullptr;
     for (Il2CppObject* loc : ListItems(CallByName(prov, "get_Locales"))) {
@@ -641,7 +641,7 @@ static Il2CppObject* FindLocale(const char* prefix) {
         all += code + " ";
         if (!hit && Lower8(code).rfind(prefix, 0) == 0) hit = loc;
     }
-    if (!g_localeLogged) { g_localeLogged = true; Log("Sprachen im Spiel: %s", all.c_str()); }
+    if (!g_localeLogged) { g_localeLogged = true; Log("Languages in game: %s", all.c_str()); }
     return hit;
 }
 
@@ -666,10 +666,10 @@ static std::wstring Translate(Il2CppObject* def, const std::wstring& id) {
             Call(so, ls, {g_localeOverride});
     Il2CppObject* s = Call(L.lsGet, ls, {}, &ok);
     std::wstring res = ok ? StrW((Il2CppString*)s) : L"";
-    if (!ok && ++L.fails > 15 && L.hits == 0) { L.ok = false; Log("Lokalisierung abgeschaltet (nur Fehler)"); }
+    if (!ok && ++L.fails > 15 && L.hits == 0) { L.ok = false; Log("Localization disabled (only errors)"); }
     if (res.rfind(L"No translation found", 0) == 0 || res == key) res.clear();
     if (!res.empty()) L.hits++;
-    if (L.logged < 4 && !res.empty()) { L.logged++; Log("Lokalisierung: %s -> %s", Narrow(key).c_str(), Narrow(res).c_str()); }
+    if (L.logged < 4 && !res.empty()) { L.logged++; Log("Localization: %s -> %s", Narrow(key).c_str(), Narrow(res).c_str()); }
     return res;
 }
 
@@ -703,7 +703,7 @@ static void ItemNames(Il2CppObject* item, std::wstring& name, std::wstring& id) 
     if (id.empty()) id = L"(unbekannt)";
 }
 
-// Liest ein Referenz-Feld eines Objekts ueber seinen Namen.
+// Reads a reference field of an object by name.
 static Il2CppObject* FieldObj(Il2CppObject* obj, const char* name) {
     if (!obj) return nullptr;
     for (Il2CppClass* k = il2cpp_object_get_class(obj); k; k = il2cpp_class_get_parent(k)) {
@@ -718,27 +718,27 @@ static bool BoolCall(Il2CppObject* obj, const char* m) {
     return ok && r && *(bool*)il2cpp_object_unbox(r);
 }
 
-// Ordnet Inventaren eine verstaendliche Rolle zu (eigenes Inventar, Mitspieler, Lager ...).
+// Assigns a readable role to inventories (own inventory, other player, storage ...).
 static std::unordered_map<Il2CppObject*, std::pair<int, std::wstring>> CollectRoles() {
     std::unordered_map<Il2CppObject*, std::pair<int, std::wstring>> roles;
     if (Il2CppClass* spd = FindClass("", "SavePlayerData")) {
         for (Il2CppObject* p : FindSceneObjects(spd)) {
             bool me = BoolCall(p, "get_HasInputAuthority");
             if (Il2CppObject* inv = FieldObj(p, "playerInventory"))
-                roles[inv] = {me ? 0 : 2, me ? L"Dein Inventar" : L"Mitspieler-Inventar"};
+                roles[inv] = {me ? 0 : 2, me ? L"Your inventory" : L"Other player's inventory"};
             if (Il2CppObject* ch = FieldObj(p, "personalChest"))
-                roles[ch] = {me ? 1 : 3, me ? L"Deine pers\u00F6nliche Truhe" : L"Pers. Truhe Mitspieler"};
+                roles[ch] = {me ? 1 : 3, me ? L"Your personal chest" : L"Other player's personal chest"};
         }
     }
     if (Il2CppClass* ss = FindClass("", "StorageSystem")) {
         for (Il2CppObject* s : FindSceneObjects(ss))
             if (Il2CppObject* inv = CallByName(s, "get_Inventory"))
-                if (!roles.count(inv)) roles[inv] = {4, L"Lager"};
+                if (!roles.count(inv)) roles[inv] = {4, L"Storage"};
     }
     return roles;
 }
 
-// Diese Funktionen laufen auf dem Haupt-Thread des Spiels.
+// The MT_* functions below run on the game's main thread.
 static std::wstring MT_LoadInventories() {
     std::string err;
     if (!InitApi(err)) return W(err);
@@ -757,7 +757,7 @@ static std::wstring MT_LoadInventories() {
         for (Il2CppObject* c : ListItems(CallByName(inv, "get_ItemCollectionsReadOnly"))) {
             std::wstring cname = StrW((Il2CppString*)CallByName(c, "get_Name"));
             size_t n = CollectionStacks(c).size();
-            std::wstring label = prefix + owner + L"  \u203A  " + (cname.empty() ? L"(ohne Name)" : cname) +
+            std::wstring label = prefix + owner + L"  \u203A  " + (cname.empty() ? L"(no name)" : cname) +
                                  L"  (" + std::to_wstring(n) + L")";
             tmp.push_back({prio, {c, label}});
         }
@@ -766,8 +766,8 @@ static std::wstring MT_LoadInventories() {
         return a.prio != b.prio ? a.prio < b.prio : a.e.label < b.e.label; });
     for (auto& t : tmp) g_colls.push_back(t.e);
     if (g_defs.empty()) {
-        // Jede Definition existiert doppelt (registriert + nicht initialisierte Kopie).
-        // Wir nehmen die beim InventorySystemManager registrierte Version.
+        // Every definition exists twice (registered + uninitialized copy).
+        // We use the version registered with the InventorySystemManager.
         const MethodInfo* byId = A.manager ? FindMethodPrefix(A.manager, "GetItemDefinition", {"UInt32"}) : nullptr;
         std::unordered_map<uint32_t, Il2CppObject*> seen;
         for (Il2CppObject* d : FindAllDefinitions()) {
@@ -789,10 +789,10 @@ static std::wstring MT_LoadInventories() {
             const std::wstring& y = b.name.empty() ? b.id : b.name;
             return _wcsicmp(x.c_str(), y.c_str()) < 0; });
     }
-    Log("%zu Sammlungen (%zu mit Rolle), %zu Item-Definitionen", g_colls.size(), roles.size(), g_defs.size());
+    Log("%zu collections (%zu with role), %zu item definitions", g_colls.size(), roles.size(), g_defs.size());
     if (g_colls.empty())
-        return L"Keine Inventare gefunden. Lade zuerst einen Spielstand und klicke dann auf \u201EAktualisieren\u201C.";
-    return std::to_wstring(g_colls.size()) + L" Inventare/Lager und " + std::to_wstring(g_defs.size()) + L" Item-Typen gefunden. \u2605 = Spieler und Lager.";
+        return L"No inventories found. Load a save first, then click \u201CRefresh\u201D.";
+    return std::to_wstring(g_colls.size()) + L" inventories/storages and " + std::to_wstring(g_defs.size()) + L" item types found. \u2605 = players and storage.";
 }
 
 static std::wstring MT_SetLanguage(int lang) {
@@ -801,14 +801,14 @@ static std::wstring MT_SetLanguage(int lang) {
     g_nameCache.clear();
     g_defs.clear();
     std::wstring r = MT_LoadInventories();
-    if (lang != 0 && !g_localeOverride) return L"Diese Sprache wurde im Spiel nicht gefunden. " + r;
-    if (!L.ok) return L"\u00DCbersetzungen nicht verf\u00FCgbar (Details in SMTrainer.log), Namen werden aus der ID gebildet.";
+    if (lang != 0 && !g_localeOverride) return L"This language was not found in the game. " + r;
+    if (!L.ok) return L"Translations not available (see SMTrainer.log), names are derived from the ID.";
     return r;
 }
 
 static std::wstring MT_LoadStacks(Il2CppObject* coll) {
     g_stacks.clear();
-    if (!StillInGame(coll)) return L"Dieses Inventar existiert nicht mehr. Bitte \u201EAktualisieren\u201C.";
+    if (!StillInGame(coll)) return L"This inventory no longer exists. Please click \u201CRefresh\u201D.";
     for (Il2CppObject* s : CollectionStacks(coll)) {
         Il2CppObject* item = CallByName(s, "get_Item");
         if (!item) continue;
@@ -822,38 +822,38 @@ static std::wstring MT_LoadStacks(Il2CppObject* coll) {
         const std::wstring& x = a.name.empty() ? a.id : a.name;
         const std::wstring& y = b.name.empty() ? b.id : b.name;
         return _wcsicmp(x.c_str(), y.c_str()) < 0; });
-    return std::to_wstring(g_stacks.size()) + L" Eintr\u00E4ge.";
+    return std::to_wstring(g_stacks.size()) + L" entries.";
 }
 
 static std::wstring MT_SetAmount(Il2CppObject* coll, Il2CppObject* stack, int target) {
     g_lastError.clear();
-    if (!StillInGame(coll) || !StackInColl(coll, stack)) return L"Eintrag existiert nicht mehr. Liste wurde neu geladen.";
+    if (!StillInGame(coll) || !StackInColl(coll, stack)) return L"Entry no longer exists. The list was reloaded.";
     Il2CppObject* item = CallByName(stack, "get_Item");
     int cur = StackAmount(stack);
-    if (target == cur) return L"Anzahl unver\u00E4ndert.";
+    if (target == cur) return L"Amount unchanged.";
     if (target > cur) {
         int want = target - cur;
         Il2CppObject* def = CallByName(item, "get_ItemDefinition");
         int added = (def && IsUniqueDef(def)) ? NetAddNew(coll, def, want) : NetAddItem(coll, item, want);
-        if (added <= 0) return L"Hinzuf\u00FCgen fehlgeschlagen: " + W(g_lastError.empty() ? "Spiel hat abgelehnt (Lager voll oder Stapel-Limit?)" : g_lastError);
-        return std::to_wstring(added) + L" hinzugef\u00FCgt" + (added < want ? L" (Limit erreicht)." : L".");
+        if (added <= 0) return L"Adding failed: " + W(g_lastError.empty() ? "rejected by the game (storage full or stack limit?)" : g_lastError);
+        return std::to_wstring(added) + L" added" + (added < want ? L" (limit reached)." : L".");
     }
     int removed = NetRemoveItem(coll, item, cur - target);
-    if (removed <= 0) return L"Entfernen fehlgeschlagen: " + W(g_lastError.empty() ? "Spiel hat abgelehnt" : g_lastError);
+    if (removed <= 0) return L"Removing failed: " + W(g_lastError.empty() ? "rejected by the game" : g_lastError);
     return std::to_wstring(removed) + L" entfernt.";
 }
 
 static std::wstring MT_Delete(Il2CppObject* coll, Il2CppObject* stack) {
     g_lastError.clear();
-    if (!StillInGame(coll) || !StackInColl(coll, stack)) return L"Eintrag existiert nicht mehr. Liste wurde neu geladen.";
+    if (!StillInGame(coll) || !StackInColl(coll, stack)) return L"Entry no longer exists. The list was reloaded.";
     Il2CppObject* item = CallByName(stack, "get_Item");
     int removed = NetRemoveItem(coll, item, StackAmount(stack));
-    if (removed <= 0) return L"L\u00F6schen fehlgeschlagen: " + W(g_lastError.empty() ? "Spiel hat abgelehnt" : g_lastError);
-    return L"Gel\u00F6scht (" + std::to_wstring(removed) + L").";
+    if (removed <= 0) return L"Deleting failed: " + W(g_lastError.empty() ? "rejected by the game" : g_lastError);
+    return L"Deleted (" + std::to_wstring(removed) + L").";
 }
 
-// ---------------------------------------------------------------- Haltbarkeit / Reparieren
-// Das Spiel speichert den Zustand von Einzelstuecken als "Durability" (Inventory.Get/SetDurability).
+// ---------------------------------------------------------------- Durability / repair
+// The game stores the condition of unique items as "Durability" (Inventory.Get/SetDurability).
 static float GetDur(Il2CppObject* item) {
     const MethodInfo* m = FindMethodPrefix(A.inventory, "GetDurability", {"Item"});
     if (!m) return -1;
@@ -861,9 +861,9 @@ static float GetDur(Il2CppObject* item) {
     return (ok && r) ? *(float*)il2cpp_object_unbox(r) : -1;
 }
 
-// Maximaler Zustand: jedes Item hat sein eigenes Maximum (z.B. 300). Gesucht wird
-// 1) ein Attribut wie "MaxDurability" am Item bzw. an der Definition,
-// 2) sonst der Zustand eines neuen Exemplars (Standard-Item der Definition).
+// Maximum durability: every item has its own maximum (e.g. 300). We look for
+// 1) an attribute like "MaxDurability" on the item or its definition,
+// 2) otherwise the durability of a fresh instance (the definition's default item).
 static bool AttrNumber(Il2CppObject* v, float& out) {
     if (!v) return false;
     const char* n = il2cpp_class_get_name(il2cpp_object_get_class(v));
@@ -893,7 +893,7 @@ static void LogAttributes(Il2CppObject* item, const char* label) {
             (v ? "<" + std::string(il2cpp_class_get_name(il2cpp_object_get_class(v))) + ">" : "null");
         out += n + "=" + val + "; ";
     }
-    Log("Attribute %s: %s", label, out.c_str());
+    Log("Attributes %s: %s", label, out.c_str());
 }
 
 static float MaxDurFor(Il2CppObject* item, Il2CppObject* def) {
@@ -917,11 +917,11 @@ static bool RepairItem(Il2CppObject* coll, Il2CppObject* stack) {
     Il2CppObject* def = item ? CallByName(item, "get_ItemDefinition") : nullptr;
     if (!def || !IsUniqueDef(def)) return false;
     float cur = GetDur(item), mx = MaxDurFor(item, def);
-    if (g_attrLogged < 3) { g_attrLogged++; LogAttributes(item, Narrow(UnityName(def)).c_str()); Log("Zustand %g / Maximum %g", cur, mx); }
-    if (mx <= 0) { g_lastError = "Maximum f\xC3\xBCr dieses Item unbekannt (Details in SMTrainer.log)"; return false; }
+    if (g_attrLogged < 3) { g_attrLogged++; LogAttributes(item, Narrow(UnityName(def)).c_str()); Log("Durability %g / maximum %g", cur, mx); }
+    if (mx <= 0) { g_lastError = "maximum durability of this item is unknown (see SMTrainer.log)"; return false; }
     if (cur < 0 || cur >= mx) return false;
     const MethodInfo* m = FindMethodPrefix(A.inventory, "SetDurability", {"Item", "Single"});
-    if (!m) { g_lastError = "SetDurability nicht gefunden"; return false; }
+    if (!m) { g_lastError = "SetDurability not found"; return false; }
     bool ok; Call(m, nullptr, {item, &mx}, &ok);
     return ok && GetDur(item) >= mx - 0.001f;
 }
@@ -932,7 +932,7 @@ static void NotifyCollChanged(Il2CppObject* coll) {
 
 static std::wstring MT_Repair(Il2CppObject* coll, Il2CppObject* stack) {
     g_lastError.clear();
-    if (!StillInGame(coll)) return L"Dieses Inventar existiert nicht mehr. Bitte \u201EAktualisieren\u201C.";
+    if (!StillInGame(coll)) return L"This inventory no longer exists. Please click \u201CRefresh\u201D.";
     int n = 0, cand = 0;
     for (Il2CppObject* s : CollectionStacks(coll)) {
         if (stack && s != stack) continue;
@@ -943,12 +943,12 @@ static std::wstring MT_Repair(Il2CppObject* coll, Il2CppObject* stack) {
         if (RepairItem(coll, s)) n++;
     }
     if (n > 0) NotifyCollChanged(coll);
-    if (stack && cand == 0) return L"Dieses Item hat keinen Zustand (nur Werkzeuge, Waffen und Ausr\u00FCstung).";
-    if (n == 0) return g_lastError.empty() ? L"Nichts zu reparieren, alles ist schon in bestem Zustand." : L"Reparieren fehlgeschlagen: " + W(g_lastError);
+    if (stack && cand == 0) return L"This item has no durability (only tools, weapons and gear do).";
+    if (n == 0) return g_lastError.empty() ? L"Nothing to repair, everything is already in perfect condition." : L"Repair failed: " + W(g_lastError);
     return std::to_wstring(n) + L" Item" + (n == 1 ? L"" : L"s") + L" repariert.";
 }
 
-// Liefert alle Sammlungen, die ein Item dieser Definition enthalten.
+// Returns all collections containing an item of this definition.
 static std::vector<std::pair<Il2CppObject*, int>> g_found;
 static std::wstring MT_Find(Il2CppObject* def) {
     g_found.clear();
@@ -957,29 +957,29 @@ static std::wstring MT_Find(Il2CppObject* def) {
         int n = CollAmountOfDef(c.coll, def);
         if (n > 0) { g_found.push_back({c.coll, n}); total += n; }
     }
-    if (g_found.empty()) return L"\u201E" + DisplayName(def) + L"\u201C liegt in keinem geladenen Inventar.";
-    return L"\u201E" + DisplayName(def) + L"\u201C gefunden: " + std::to_wstring(total) + L" St\u00FCck in " +
-           std::to_wstring(g_found.size()) + L" Inventaren (links gefiltert, \u201EAktualisieren\u201C hebt den Filter auf).";
+    if (g_found.empty()) return L"\u201C" + DisplayName(def) + L"\u201D is not in any loaded inventory.";
+    return L"\u201C" + DisplayName(def) + L"\u201D found: " + std::to_wstring(total) + L" pieces in " +
+           std::to_wstring(g_found.size()) + L" inventories (left list filtered, \u201CRefresh\u201D clears the filter).";
 }
 
 static std::wstring MT_AddNew(Il2CppObject* coll, Il2CppObject* def, int amount) {
     g_lastError.clear();
-    if (!StillInGame(coll)) return L"Dieses Inventar existiert nicht mehr. Bitte \u201EAktualisieren\u201C.";
+    if (!StillInGame(coll)) return L"This inventory no longer exists. Please click \u201CRefresh\u201D.";
     int added = NetAddNew(coll, def, amount);
-    if (added <= 0) return L"Hinzuf\u00FCgen fehlgeschlagen: " + W(g_lastError.empty() ? "Spiel hat abgelehnt (Lager voll oder Item passt nicht hierher?)" : g_lastError);
-    return std::to_wstring(added) + L" \u00D7 " + UnityName(def) + L" hinzugef\u00FCgt" + (added < amount ? L" (Limit erreicht)." : L".");
+    if (added <= 0) return L"Adding failed: " + W(g_lastError.empty() ? "rejected by the game (storage full or item not allowed here?)" : g_lastError);
+    return std::to_wstring(added) + L" \u00D7 " + UnityName(def) + L" added" + (added < amount ? L" (limit reached)." : L".");
 }
 
-// ---------------------------------------------------------------- Diagnose
-// Schreibt Aufbau und Zustand der Inventar-Klassen in SMTrainer-Diagnose.txt,
-// damit fehlende Funktionen (Mehrspieler-Synchronisation, eigenes Inventar) gezielt
-// eingebaut werden koennen. Liest nur, veraendert nichts.
+// ---------------------------------------------------------------- Diagnostics
+// Writes the structure and state of relevant game classes to SMTrainer-Diagnostics.txt,
+// so that missing features can be implemented against the real signatures.
+// Read-only, changes nothing.
 static FILE* g_diag;
 static void D(const char* fmt, ...) {
     if (!g_diag) return;
     va_list ap; va_start(ap, fmt); vfprintf(g_diag, fmt, ap); va_end(ap);
     fputc('\n', g_diag);
-    fflush(g_diag);   // sofort schreiben, damit bei einem Absturz sichtbar ist, wo er passierte
+    fflush(g_diag);   // write immediately so a crash shows where it happened
 }
 
 static std::string TypeName(const Il2CppType* t) {
@@ -1019,8 +1019,8 @@ static void DumpClass(Il2CppClass* k) {
 
 static int CountStacks(Il2CppObject* coll) { return (int)CollectionStacks(coll).size(); }
 
-// Gibt die Instanz-Felder eines Objekts mit ihren aktuellen Werten aus.
-// Nur echte Objekt-Referenzen werden verfolgt (keine Rohzeiger, keine Structs).
+// Prints the instance fields of an object with their current values.
+// Only real object references are followed (no raw pointers, no structs).
 static void DumpFields(Il2CppObject* obj, const char* indent) {
     for (Il2CppClass* k = il2cpp_object_get_class(obj); k; k = il2cpp_class_get_parent(k)) {
         const char* kn = il2cpp_class_get_name(k);
@@ -1041,7 +1041,7 @@ static void DumpFields(Il2CppObject* obj, const char* indent) {
             if (tt == 0x09) { D("%s%s %s = %u", indent, tn.c_str(), fn, *(uint32_t*)addr); continue; }
             if (tt == 0x02) { D("%s%s %s = %s", indent, tn.c_str(), fn, *(bool*)addr ? "true" : "false"); continue; }
             if (tt == 0x0c) { D("%s%s %s = %g", indent, tn.c_str(), fn, *(float*)addr); continue; }
-            if (!isRef) { D("%s%s %s (nicht gelesen)", indent, tn.c_str(), fn); continue; }
+            if (!isRef) { D("%s%s %s (not read)", indent, tn.c_str(), fn); continue; }
             Il2CppObject* v = *(Il2CppObject**)addr;
             if (!v) { D("%s%s %s = null", indent, tn.c_str(), fn); continue; }
             Il2CppClass* vk = il2cpp_object_get_class(v);
@@ -1049,7 +1049,7 @@ static void DumpFields(Il2CppObject* obj, const char* indent) {
             if (tt == 0x0e) extra = " = \"" + Narrow(StrW((Il2CppString*)v)) + "\"";
             else if (A.itemCollection && il2cpp_class_is_assignable_from(A.itemCollection, vk))
                 extra = " -> ItemCollection \"" + Narrow(StrW((Il2CppString*)CallByName(v, "get_Name"))) +
-                        "\" mit " + std::to_string(CountStacks(v)) + " Stapeln";
+                        "\" with " + std::to_string(CountStacks(v)) + " stacks";
             D("%s%s %s = <%s>%s", indent, tn.c_str(), fn, ClassName(vk).c_str(), extra.c_str());
         }
     }
@@ -1060,35 +1060,35 @@ static std::wstring MT_Diagnose() {
     if (!InitApi(err)) return W(err);
     wchar_t path[MAX_PATH]; wcscpy(path, g_logPath);
     wchar_t* slash = wcsrchr(path, L'\\');
-    wcscpy(slash ? slash + 1 : path, L"SMTrainer-Diagnose.txt");
+    wcscpy(slash ? slash + 1 : path, L"SMTrainer-Diagnostics.txt");
     g_diag = _wfopen(path, L"w");
-    if (!g_diag) return L"Diagnose-Datei konnte nicht geschrieben werden.";
+    if (!g_diag) return L"Could not write the diagnostics file.";
 
-    D("\n=== Laufzeit: Maschine und Gegner ===");
+    D("\n=== Runtime: machine and enemies ===");
     for (const char* cn : {"WeakPoint", "StructureHealth", "Structure", "WeakPointSystem", "EnemyController",
                            "NetworkHealth", "VehicleHealth", "MachineHealth"}) {
         Il2CppClass* k = FindClass("", cn);
-        if (!k) { D("\nKLASSE %s: nicht vorhanden", cn); continue; }
+        if (!k) { D("\nCLASS %s: not present", cn); continue; }
         auto objs = FindSceneObjects(k);
-        D("\nKLASSE %s: %zu aktive Objekte", ClassName(k).c_str(), objs.size());
+        D("\nCLASS %s: %zu active objects", ClassName(k).c_str(), objs.size());
         int shown = 0;
         for (Il2CppObject* o : objs) {
             if (shown++ >= 2) break;
             Il2CppObject* go = CallByName(o, "get_gameObject");
-            D("  BEISPIEL auf GameObject \"%s\" (%s)", Narrow(UnityName(go)).c_str(), ClassName(il2cpp_object_get_class(o)).c_str());
+            D("  EXAMPLE on GameObject \"%s\" (%s)", Narrow(UnityName(go)).c_str(), ClassName(il2cpp_object_get_class(o)).c_str());
             if (go && A.gameObject && A.component)
                 if (const MethodInfo* gc = FindMethodPrefix(A.gameObject, "GetComponents", {"Type"}))
                     if (il2cpp_method_get_param_count(gc) == 1) {
                         std::string comps;
                         for (Il2CppObject* c : ListItems(Call(gc, go, {TypeObject(A.component)})))
                             comps += ClassName(il2cpp_object_get_class(c)) + ", ";
-                        D("    Komponenten: %s", comps.c_str());
+                        D("    Components: %s", comps.c_str());
                     }
             DumpFields(o, "    ");
         }
     }
 
-    D("\n=== Klassen ===");
+    D("\n=== Classes ===");
     size_t count = 0;
     const Il2CppAssembly** asms = il2cpp_domain_get_assemblies(il2cpp_domain_get(), &count);
     for (size_t a = 0; a < count; a++) {
@@ -1099,7 +1099,7 @@ static std::wstring MT_Diagnose() {
         bool uis = strstr(iname, "UltimateInventorySystem") != nullptr;
         bool ucc = strstr(iname, "Opsive.UltimateCharacterController.dll") != nullptr;
         if (!game && !uis && !ucc) continue;
-        if (ucc) {   // nur Gesundheit/Schaden aus dem Character Controller
+        if (ucc) {   // only health/damage classes from the character controller
             size_t n2 = il2cpp_image_get_class_count(img);
             D("\n##### %s", iname);
             for (size_t i = 0; i < n2; i++) {
@@ -1117,13 +1117,13 @@ static std::wstring MT_Diagnose() {
         for (size_t i = 0; i < n; i++) {
             Il2CppClass* k = il2cpp_image_get_class(img, i);
             const char* kn = il2cpp_class_get_name(k);
-            if (!kn || kn[0] == '<' || strchr(kn, '`')) continue;   // generische Vorlagen nicht anfassen (Absturzgefahr)
+            if (!kn || kn[0] == '<' || strchr(kn, '`')) continue;   // never touch generic type definitions (crash risk)
             bool want = game && NameHasAny(kn, {"Repair", "WeakPoint", "StructureHealth", "Structure", "EnemyController",
                                         "Zombie", "NetworkHealth", "Damage", "Kill", "Death", "EnemySpawner",
                                         "WaveManager", "Achievement", "PlayerStat", "Statistic", "Vehicle"});
             if (uis) want = want && NameHasAny(kn, {"Inventory", "ItemCollection", "ItemStack", "ItemDefinition", "Localiz", "InventorySystemManager"});
             if (!strcmp(kn, "InventorySystemManager")) want = true;
-            // Auch verschachtelte Klassen in generischen Vorlagen sind selbst generisch: ueberspringen.
+            // Nested classes inside generic definitions are generic too: skip them.
             bool generic = false;
             for (Il2CppClass* o = k; o && !generic; o = il2cpp_class_get_declaring_type(o))
                 generic = il2cpp_class_is_generic(o) || strchr(il2cpp_class_get_name(o), '`');
@@ -1132,13 +1132,13 @@ static std::wstring MT_Diagnose() {
     }
 
     fclose(g_diag); g_diag = nullptr;
-    Log("Diagnose geschrieben");
-    return L"Diagnose gespeichert: SMTrainer-Diagnose.txt (neben SMTrainerCore.dll).";
+    Log("Diagnostics written");
+    return L"Diagnostics saved: SMTrainer-Diagnostics.txt (next to SMTrainerCore.dll).";
 }
 
-// ---------------------------------------------------------------- Haupt-Thread-Dispatch
-// Der Lader (SMTrainerLoader.dll) haengt im Spielfenster und fuehrt unsere Funktionen
-// auf dem Haupt-Thread des Spiels aus.
+// ---------------------------------------------------------------- Main-thread dispatch
+// The loader (SMTrainerLoader.dll) hooks the game window and runs our functions
+// on the game's main thread.
 static LoaderApi* g_api;
 
 static void RunTrampoline(void* ctx) { (*(std::function<void()>*)ctx)(); }
@@ -1147,15 +1147,15 @@ static bool RunOnMain(std::function<void()> fn, UINT timeoutMs = 15000) {
     return g_api->RunOnMain(RunTrampoline, &fn, timeoutMs);
 }
 
-// ---------------------------------------------------------------- Oberflaeche
+// ---------------------------------------------------------------- UI
 enum {
     ID_COLLS = 100, ID_ITEMS, ID_REFRESH, ID_AMOUNT, ID_SETAMOUNT, ID_DELETE,
     ID_SEARCH, ID_DEFS, ID_ADDAMOUNT, ID_ADD, ID_STATUS, ID_COLLSEARCH, ID_DIAG, ID_RELOAD, ID_FIND, ID_REPAIR, ID_REPAIRALL, ID_LANG
 };
 static HWND g_wnd, hColls, hCollSearch, hItems, hAmount, hSearch, hDefs, hAddAmount, hStatus;
-static std::vector<int> g_defView;    // Indizes in g_defs, die der Filter zeigt
-static std::vector<int> g_collView;   // Indizes in g_colls, die der Filter zeigt
-static bool g_findActive = false;     // linke Liste auf Fundorte eines Items beschraenkt
+static std::vector<int> g_defView;    // indices into g_defs shown by the filter
+static std::vector<int> g_collView;   // indices into g_colls shown by the filter
+static bool g_findActive = false;     // left list restricted to the locations of an item
 static HFONT g_font;
 static const UINT WM_TRAINER_STOP = WM_APP + 0x3B0;
 
@@ -1236,7 +1236,7 @@ static int ReadInt(HWND edit, bool& ok) {
 static void Refresh() {
     g_findActive = false;
     std::wstring msg;
-    if (!RunOnMain([&] { msg = MT_LoadInventories(); })) msg = L"Spiel antwortet nicht (l\u00E4dt es gerade?).";
+    if (!RunOnMain([&] { msg = MT_LoadInventories(); })) msg = L"Game not responding (is it loading?).";
     FillColls(); FillDefs();
     g_stacks.clear(); FillItems();
     SetStatus(msg);
@@ -1247,7 +1247,7 @@ static void ReloadStacks(int keepSel = -1) {
     if (c < 0) { g_stacks.clear(); FillItems(); return; }
     std::wstring msg;
     Il2CppObject* coll = g_colls[c].coll;
-    if (!RunOnMain([&] { msg = MT_LoadStacks(coll); })) msg = L"Spiel antwortet nicht.";
+    if (!RunOnMain([&] { msg = MT_LoadStacks(coll); })) msg = L"Game not responding.";
     FillItems();
     if (keepSel >= 0 && keepSel < (int)g_stacks.size())
         ListView_SetItemState(hItems, keepSel, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
@@ -1264,20 +1264,20 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_CREATE: {
         g_wnd = h;
-        MakeCtl(L"STATIC", L"Inventare und Lager (suchen):", 0, 10, 10, 300, 18, 0);
+        MakeCtl(L"STATIC", L"Inventories and storage (search):", 0, 10, 10, 300, 18, 0);
         hCollSearch = MakeCtl(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, 10, 30, 300, 24, ID_COLLSEARCH);
         hColls = MakeCtl(L"LISTBOX", L"", WS_BORDER | WS_VSCROLL | WS_HSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_TABSTOP, 10, 60, 300, 400, ID_COLLS);
         SendMessageW(hColls, LB_SETHORIZONTALEXTENT, 700, 0);
-        MakeCtl(L"BUTTON", L"Aktualisieren", BS_PUSHBUTTON | WS_TABSTOP, 10, 468, 100, 28, ID_REFRESH);
-        MakeCtl(L"BUTTON", L"Diagnose", BS_PUSHBUTTON | WS_TABSTOP, 114, 468, 84, 28, ID_DIAG);
-        MakeCtl(L"BUTTON", L"Neu laden", BS_PUSHBUTTON | WS_TABSTOP, 202, 468, 90, 28, ID_RELOAD);
+        MakeCtl(L"BUTTON", L"Refresh", BS_PUSHBUTTON | WS_TABSTOP, 10, 468, 100, 28, ID_REFRESH);
+        MakeCtl(L"BUTTON", L"Diagnostics", BS_PUSHBUTTON | WS_TABSTOP, 114, 468, 84, 28, ID_DIAG);
+        MakeCtl(L"BUTTON", L"Reload", BS_PUSHBUTTON | WS_TABSTOP, 202, 468, 90, 28, ID_RELOAD);
 
         MakeCtl(L"STATIC", L"Items:", 0, 320, 10, 200, 18, 0);
-        MakeCtl(L"STATIC", L"Namen:", 0, 580, 10, 50, 18, 0);
+        MakeCtl(L"STATIC", L"Names:", 0, 580, 10, 50, 18, 0);
         {
             HWND cb = MakeCtl(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 630, 5, 130, 200, ID_LANG);
-            SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)L"Wie im Spiel");
-            SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)L"Deutsch");
+            SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)L"As in game");
+            SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)L"German");
             SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)L"English");
             SendMessageW(cb, CB_SETCURSEL, 0, 0);
         }
@@ -1286,23 +1286,23 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         LVCOLUMNW col{}; col.mask = LVCF_TEXT | LVCF_WIDTH;
         col.pszText = (LPWSTR)L"Name"; col.cx = 150; ListView_InsertColumn(hItems, 0, &col);
         col.pszText = (LPWSTR)L"ID"; col.cx = 105; ListView_InsertColumn(hItems, 1, &col);
-        col.pszText = (LPWSTR)L"Anzahl"; col.cx = 52; ListView_InsertColumn(hItems, 2, &col);
-        col.pszText = (LPWSTR)L"Zustand"; col.cx = 110; ListView_InsertColumn(hItems, 3, &col);
-        MakeCtl(L"BUTTON", L"Reparieren", BS_PUSHBUTTON | WS_TABSTOP, 320, 394, 140, 28, ID_REPAIR);
-        MakeCtl(L"BUTTON", L"Alle in diesem Inventar reparieren", BS_PUSHBUTTON | WS_TABSTOP, 466, 394, 294, 28, ID_REPAIRALL);
-        MakeCtl(L"STATIC", L"Neue Anzahl:", 0, 320, 432, 80, 18, 0);
+        col.pszText = (LPWSTR)L"Amount"; col.cx = 52; ListView_InsertColumn(hItems, 2, &col);
+        col.pszText = (LPWSTR)L"Durability"; col.cx = 110; ListView_InsertColumn(hItems, 3, &col);
+        MakeCtl(L"BUTTON", L"Repair", BS_PUSHBUTTON | WS_TABSTOP, 320, 394, 140, 28, ID_REPAIR);
+        MakeCtl(L"BUTTON", L"Repair all in this inventory", BS_PUSHBUTTON | WS_TABSTOP, 466, 394, 294, 28, ID_REPAIRALL);
+        MakeCtl(L"STATIC", L"New amount:", 0, 320, 432, 80, 18, 0);
         hAmount = MakeCtl(L"EDIT", L"", WS_BORDER | ES_NUMBER | WS_TABSTOP, 400, 428, 80, 24, ID_AMOUNT);
-        MakeCtl(L"BUTTON", L"Anzahl setzen", BS_PUSHBUTTON | WS_TABSTOP, 488, 426, 120, 28, ID_SETAMOUNT);
-        MakeCtl(L"BUTTON", L"L\u00F6schen", BS_PUSHBUTTON | WS_TABSTOP, 616, 426, 144, 28, ID_DELETE);
+        MakeCtl(L"BUTTON", L"Set amount", BS_PUSHBUTTON | WS_TABSTOP, 488, 426, 120, 28, ID_SETAMOUNT);
+        MakeCtl(L"BUTTON", L"Delete", BS_PUSHBUTTON | WS_TABSTOP, 616, 426, 144, 28, ID_DELETE);
 
-        MakeCtl(L"STATIC", L"Item hinzuf\u00FCgen (Name oder ID suchen):", 0, 770, 10, 250, 18, 0);
+        MakeCtl(L"STATIC", L"Add item (search name or ID):", 0, 770, 10, 250, 18, 0);
         hSearch = MakeCtl(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, 770, 30, 250, 24, ID_SEARCH);
         hDefs = MakeCtl(L"LISTBOX", L"", WS_BORDER | WS_VSCROLL | WS_HSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_TABSTOP, 770, 60, 250, 360, ID_DEFS);
         SendMessageW(hDefs, LB_SETHORIZONTALEXTENT, 600, 0);
-        MakeCtl(L"STATIC", L"Anzahl:", 0, 770, 432, 46, 18, 0);
+        MakeCtl(L"STATIC", L"Amount:", 0, 770, 432, 46, 18, 0);
         hAddAmount = MakeCtl(L"EDIT", L"1", WS_BORDER | ES_NUMBER | WS_TABSTOP, 816, 428, 56, 24, ID_ADDAMOUNT);
-        MakeCtl(L"BUTTON", L"Hinzuf\u00FCgen", BS_PUSHBUTTON | WS_TABSTOP, 878, 426, 82, 28, ID_ADD);
-        MakeCtl(L"BUTTON", L"Finden", BS_PUSHBUTTON | WS_TABSTOP, 964, 426, 56, 28, ID_FIND);
+        MakeCtl(L"BUTTON", L"Add", BS_PUSHBUTTON | WS_TABSTOP, 878, 426, 82, 28, ID_ADD);
+        MakeCtl(L"BUTTON", L"Find", BS_PUSHBUTTON | WS_TABSTOP, 964, 426, 56, 28, ID_FIND);
 
         hStatus = MakeCtl(L"STATIC", L"", SS_LEFT, 302, 474, 718, 36, ID_STATUS);
         PostMessageW(h, WM_COMMAND, ID_REFRESH, 0);
@@ -1319,11 +1319,11 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_COMMAND: {
         int id = LOWORD(wp), code = HIWORD(wp);
         if (id == ID_REFRESH) { Refresh(); return 0; }
-        if (id == ID_RELOAD) { SetStatus(L"Lade Editor neu \u2026"); g_api->RequestReload(); return 0; }
+        if (id == ID_RELOAD) { SetStatus(L"Reloading editor \u2026"); g_api->RequestReload(); return 0; }
         if (id == ID_DIAG) {
-            SetStatus(L"Diagnose l\u00E4uft \u2026");
+            SetStatus(L"Running diagnostics \u2026");
             std::wstring res;
-            if (!RunOnMain([&] { res = MT_Diagnose(); }, 120000)) res = L"Spiel antwortet nicht.";
+            if (!RunOnMain([&] { res = MT_Diagnose(); }, 120000)) res = L"Game not responding.";
             SetStatus(res);
             return 0;
         }
@@ -1332,18 +1332,18 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (id == ID_SEARCH && code == EN_CHANGE) { FillDefs(); return 0; }
         if (id == ID_SETAMOUNT || id == ID_DELETE) {
             int c = SelColl(), s = SelStack();
-            if (c < 0 || s < 0) { SetStatus(L"Bitte zuerst ein Inventar und ein Item ausw\u00E4hlen."); return 0; }
+            if (c < 0 || s < 0) { SetStatus(L"Please select an inventory and an item first."); return 0; }
             Il2CppObject* coll = g_colls[c].coll; Il2CppObject* st = g_stacks[s].stack;
             std::wstring res;
             if (id == ID_SETAMOUNT) {
                 bool ok; int v = ReadInt(hAmount, ok);
-                if (!ok) { SetStatus(L"Bitte eine Zahl zwischen 0 und 1'000'000 eingeben."); return 0; }
-                if (!RunOnMain([&] { res = (v == 0) ? MT_Delete(coll, st) : MT_SetAmount(coll, st, v); })) res = L"Spiel antwortet nicht.";
+                if (!ok) { SetStatus(L"Please enter a number between 0 and 1,000,000."); return 0; }
+                if (!RunOnMain([&] { res = (v == 0) ? MT_Delete(coll, st) : MT_SetAmount(coll, st, v); })) res = L"Game not responding.";
             } else {
                 const std::wstring& nm = g_stacks[s].name.empty() ? g_stacks[s].id : g_stacks[s].name;
-                std::wstring q = L"\u201E" + nm + L"\u201C wirklich aus diesem Inventar l\u00F6schen?";
-                if (MessageBoxW(h, q.c_str(), L"Item l\u00F6schen", MB_YESNO | MB_ICONQUESTION) != IDYES) return 0;
-                if (!RunOnMain([&] { res = MT_Delete(coll, st); })) res = L"Spiel antwortet nicht.";
+                std::wstring q = L"Really delete \u201C" + nm + L"\u201D from this inventory?";
+                if (MessageBoxW(h, q.c_str(), L"Delete item", MB_YESNO | MB_ICONQUESTION) != IDYES) return 0;
+                if (!RunOnMain([&] { res = MT_Delete(coll, st); })) res = L"Game not responding.";
             }
             ReloadStacks(s);
             SetStatus(res);
@@ -1351,9 +1351,9 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (id == ID_LANG && code == CBN_SELCHANGE) {
             int lang = (int)SendMessageW((HWND)lp, CB_GETCURSEL, 0, 0);
-            SetStatus(L"Lade Namen \u2026");
+            SetStatus(L"Loading names \u2026");
             std::wstring res;
-            if (!RunOnMain([&] { res = MT_SetLanguage(lang); }, 60000)) res = L"Spiel antwortet nicht.";
+            if (!RunOnMain([&] { res = MT_SetLanguage(lang); }, 60000)) res = L"Game not responding.";
             g_findActive = false;
             FillColls(); FillDefs(); g_stacks.clear(); FillItems();
             SetStatus(res);
@@ -1361,22 +1361,22 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (id == ID_REPAIR || id == ID_REPAIRALL) {
             int c = SelColl(), st = SelStack();
-            if (c < 0) { SetStatus(L"Bitte zuerst ein Inventar ausw\u00E4hlen."); return 0; }
-            if (id == ID_REPAIR && st < 0) { SetStatus(L"Bitte ein Item ausw\u00E4hlen."); return 0; }
+            if (c < 0) { SetStatus(L"Please select an inventory first."); return 0; }
+            if (id == ID_REPAIR && st < 0) { SetStatus(L"Please select an item."); return 0; }
             Il2CppObject* coll = g_colls[c].coll;
             Il2CppObject* stack = id == ID_REPAIR ? g_stacks[st].stack : nullptr;
             std::wstring res;
-            if (!RunOnMain([&] { res = MT_Repair(coll, stack); })) res = L"Spiel antwortet nicht.";
+            if (!RunOnMain([&] { res = MT_Repair(coll, stack); })) res = L"Game not responding.";
             ReloadStacks(st);
             SetStatus(res);
             return 0;
         }
         if (id == ID_FIND) {
             int d = (int)SendMessageW(hDefs, LB_GETCURSEL, 0, 0);
-            if (d < 0 || d >= (int)g_defView.size()) { SetStatus(L"Bitte rechts ein Item ausw\u00E4hlen."); return 0; }
+            if (d < 0 || d >= (int)g_defView.size()) { SetStatus(L"Please select an item on the right."); return 0; }
             Il2CppObject* def = g_defs[g_defView[d]].def;
             std::wstring res;
-            if (!RunOnMain([&] { res = MT_Find(def); }, 60000)) res = L"Spiel antwortet nicht.";
+            if (!RunOnMain([&] { res = MT_Find(def); }, 60000)) res = L"Game not responding.";
             g_findActive = !g_found.empty();
             SetWindowTextW(hCollSearch, L"");
             FillColls(); g_stacks.clear(); FillItems();
@@ -1386,12 +1386,12 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (id == ID_ADD) {
             int c = SelColl();
             int d = (int)SendMessageW(hDefs, LB_GETCURSEL, 0, 0);
-            if (c < 0 || d < 0 || d >= (int)g_defView.size()) { SetStatus(L"Bitte links ein Inventar und rechts ein Item ausw\u00E4hlen."); return 0; }
+            if (c < 0 || d < 0 || d >= (int)g_defView.size()) { SetStatus(L"Please select an inventory on the left and an item on the right."); return 0; }
             bool ok; int v = ReadInt(hAddAmount, ok);
-            if (!ok || v == 0) { SetStatus(L"Bitte eine Anzahl zwischen 1 und 1'000'000 eingeben."); return 0; }
+            if (!ok || v == 0) { SetStatus(L"Please enter an amount between 1 and 1,000,000."); return 0; }
             Il2CppObject* coll = g_colls[c].coll; Il2CppObject* def = g_defs[g_defView[d]].def;
             std::wstring res;
-            if (!RunOnMain([&] { res = MT_AddNew(coll, def, v); })) res = L"Spiel antwortet nicht.";
+            if (!RunOnMain([&] { res = MT_AddNew(coll, def, v); })) res = L"Game not responding.";
             ReloadStacks();
             SetStatus(res);
             return 0;
@@ -1407,7 +1407,7 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         PostQuitMessage(0);
         return 0;
     case WM_CLOSE:
-        ShowWindow(h, SW_HIDE);   // Trainer bleibt geladen; erneutes Starten zeigt das Fenster wieder.
+        ShowWindow(h, SW_HIDE);   // Trainer stays loaded; starting SMTrainer.exe again shows the window.
         return 0;
     }
     return DefWindowProcW(h, msg, wp, lp);
@@ -1429,7 +1429,7 @@ static DWORD WINAPI UiThread(LPVOID ready) {
     RegisterClassW(&wc);
     RECT r{0, 0, 1030, 515};
     AdjustWindowRect(&r, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, FALSE);
-    HWND w = CreateWindowExW(WS_EX_TOPMOST, L"SMTrainerWnd", L"Survival Machine \u2013 Inventar-Editor (v0.10.0)",
+    HWND w = CreateWindowExW(WS_EX_TOPMOST, L"SMTrainerWnd", L"Survival Machine \u2013 Inventory Editor (v0.10.0)",
                              WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
                              g_api->winX, g_api->winY, r.right - r.left, r.bottom - r.top, nullptr, nullptr, g_self, nullptr);
     ShowWindow(w, SW_SHOW);
@@ -1448,12 +1448,12 @@ extern "C" __declspec(dllexport) bool CoreStart(LoaderApi* api) {
     if (!api || api->version != SMTRAINER_LOADER_API_VERSION) return false;
     g_api = api;
     swprintf(g_logPath, MAX_PATH, L"%lsSMTrainer.log", api->dir);
-    Log("Editor v0.10.0 gestartet");
+    Log("Editor v0.10.0 started");
     HMODULE ga = GetModuleHandleW(L"GameAssembly.dll");
     char missing[1024];
     if (!ga || !il2cpp_load_api(ga, missing, sizeof(missing))) {
-        Log("Fehlende Exporte: %s", ga ? missing : "GameAssembly.dll");
-        MessageBoxW(nullptr, L"Die Spiel-Version wird nicht unterst\u00FCtzt (Details in SMTrainer.log).", L"SM Trainer", MB_ICONERROR | MB_TOPMOST);
+        Log("Missing exports: %s", ga ? missing : "GameAssembly.dll");
+        MessageBoxW(nullptr, L"This game version is not supported (see SMTrainer.log).", L"SM Trainer", MB_ICONERROR | MB_TOPMOST);
         return false;
     }
     HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -1467,12 +1467,12 @@ extern "C" __declspec(dllexport) bool CoreStop() {
     if (!g_uiThread) return true;
     PostMessageW(g_wnd, WM_TRAINER_STOP, 0, 0);
     if (WaitForSingleObject(g_uiThread, 30000) != WAIT_OBJECT_0) {
-        Log("Editor reagiert nicht, alte Version bleibt im Speicher");
+        Log("Editor not responding, old version stays in memory");
         return false;
     }
     CloseHandle(g_uiThread);
     g_uiThread = nullptr;
-    Log("Editor entladen");
+    Log("Editor unloaded");
     return true;
 }
 

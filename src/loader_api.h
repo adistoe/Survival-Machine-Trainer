@@ -1,4 +1,4 @@
-// Schnittstelle zwischen SMTrainerLoader.dll (bleibt im Spiel) und SMTrainerCore.dll (austauschbar).
+// Interface between SMTrainerLoader.dll (stays in the game) and SMTrainerCore.dll (replaceable).
 #pragma once
 #include <windows.h>
 #include <cstdint>
@@ -7,16 +7,16 @@
 
 struct LoaderApi {
     uint32_t version;
-    // Fuehrt fn(ctx) auf dem Haupt-Thread des Spiels aus und wartet darauf.
-    // Liefert false bei Zeitueberschreitung; fn wird dann garantiert nicht mehr ausgefuehrt.
+    // Runs fn(ctx) on the game's main thread and waits for it.
+    // Returns false on timeout; fn is then guaranteed not to run anymore.
     bool (*RunOnMain)(void (*fn)(void*), void* ctx, uint32_t timeoutMs);
-    // Bittet den Lader, den Editor zu entladen und die aktuelle SMTrainerCore.dll neu zu laden.
+    // Asks the loader to unload the editor and load the current SMTrainerCore.dll again.
     void (*RequestReload)();
     HWND gameWnd;
-    wchar_t dir[MAX_PATH];   // Ordner mit SMTrainer.exe / Core / Log, mit abschliessendem '\'
-    int winX, winY;          // Fensterposition, bleibt ueber Neuladen erhalten
+    wchar_t dir[MAX_PATH];   // folder containing SMTrainer.exe / core / log, with trailing '\'
+    int winX, winY;          // window position, kept across reloads
 };
 
-// Exporte der Core-DLL
-typedef bool (*CoreStart_t)(LoaderApi* api);   // startet den Editor (eigener UI-Thread)
-typedef bool (*CoreStop_t)();                  // schliesst das Fenster; false = Editor haengt, nicht entladen
+// Exports of the core DLL
+typedef bool (*CoreStart_t)(LoaderApi* api);   // starts the editor (own UI thread)
+typedef bool (*CoreStop_t)();                  // closes the window; false = editor hangs, do not unload

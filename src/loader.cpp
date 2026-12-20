@@ -1,6 +1,6 @@
-// SMTrainerLoader.dll - bleibt dauerhaft im Spiel und laedt den eigentlichen Editor
-// (SMTrainerCore.dll) aus einer Kopie. Dadurch kann der Editor im laufenden Spiel
-// ausgetauscht werden ("Neu laden" oder SMTrainer.exe erneut starten).
+// SMTrainerLoader.dll - stays in the game permanently and loads the actual editor
+// (SMTrainerCore.dll) from a copy. This allows replacing the editor while the game
+// is running ("Reload" button or starting SMTrainer.exe again).
 #define UNICODE
 #define _UNICODE
 #include <windows.h>
@@ -15,8 +15,8 @@ static HMODULE g_core;
 static wchar_t g_corePath[MAX_PATH];
 static const UINT WM_TRAINER_RUN = WM_APP + 0x3A2;
 
-// ---------------------------------------------------------------- Haupt-Thread-Aufrufe
-// Zustand: 0 = wartet, 1 = laeuft, 2 = abgebrochen, 3 = fertig
+// ---------------------------------------------------------------- Main-thread calls
+// State: 0 = pending, 1 = running, 2 = cancelled, 3 = done
 struct MainRequest {
     void (*fn)(void*);
     void* ctx;
@@ -32,7 +32,7 @@ static LRESULT CALLBACK GameWndHook(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             InterlockedExchange(&r->state, 3);
             SetEvent(r->done);
         } else {
-            // Aufrufer hat aufgegeben; wir raeumen auf.
+            // Caller gave up; we clean up.
             CloseHandle(r->done);
             delete r;
         }
@@ -47,8 +47,8 @@ static bool RunOnMain(void (*fn)(void*), void* ctx, uint32_t timeoutMs) {
         CloseHandle(r->done); delete r; return false;
     }
     if (WaitForSingleObject(r->done, timeoutMs) != WAIT_OBJECT_0) {
-        if (InterlockedCompareExchange(&r->state, 2, 0) == 0) return false;  // Hook gibt r frei
-        WaitForSingleObject(r->done, INFINITE);                                // laeuft gerade: abwarten
+        if (InterlockedCompareExchange(&r->state, 2, 0) == 0) return false;  // the hook frees r
+        WaitForSingleObject(r->done, INFINITE);                                // currently running: wait for it
     }
     CloseHandle(r->done);
     delete r;
@@ -57,14 +57,14 @@ static bool RunOnMain(void (*fn)(void*), void* ctx, uint32_t timeoutMs) {
 
 static void RequestReload() { SetEvent(g_reloadEvent); }
 
-// ---------------------------------------------------------------- Editor laden/entladen
+// ---------------------------------------------------------------- Loading/unloading the editor
 static void UnloadCore() {
     if (!g_core) return;
     auto stop = (CoreStop_t)GetProcAddress(g_core, "CoreStop");
     if (stop && stop()) {
         FreeLibrary(g_core);
         DeleteFileW(g_corePath);
-    }   // sonst: alte Version im Speicher lassen statt einen Absturz zu riskieren
+    }   // otherwise: keep the old version in memory instead of risking a crash
     g_core = nullptr;
 }
 
@@ -77,7 +77,7 @@ static void LoadCore() {
     CreateDirectoryW(tmpDir, nullptr);
     swprintf(g_corePath, MAX_PATH, L"%ls\\core_%lu_%lu.dll", tmpDir, GetCurrentProcessId(), GetTickCount());
     if (!CopyFileW(src, g_corePath, FALSE)) {
-        MessageBoxW(nullptr, L"SMTrainerCore.dll wurde nicht gefunden oder ist gesperrt.\nSie muss im selben Ordner wie SMTrainer.exe liegen.",
+        MessageBoxW(nullptr, L"SMTrainerCore.dll was not found or is locked.\nIt must be in the same folder as SMTrainer.exe.",
                     L"SM Trainer", MB_ICONERROR | MB_TOPMOST);
         return;
     }
@@ -86,7 +86,7 @@ static void LoadCore() {
     if (!start || !start(&g_api)) {
         if (g_core) { FreeLibrary(g_core); g_core = nullptr; }
         DeleteFileW(g_corePath);
-        MessageBoxW(nullptr, L"Der Editor konnte nicht gestartet werden (Virenscanner? Details ggf. in SMTrainer.log).",
+        MessageBoxW(nullptr, L"The editor could not be started (antivirus? Details may be in SMTrainer.log).",
                     L"SM Trainer", MB_ICONERROR | MB_TOPMOST);
     }
 }
@@ -104,7 +104,7 @@ static DWORD WINAPI LoaderThread(LPVOID) {
     for (int i = 0; i < 600 && !(ga = GetModuleHandleW(L"GameAssembly.dll")); i++) Sleep(100);
     for (int i = 0; i < 600 && !g_api.gameWnd; i++) { EnumWindows(FindGameWnd, (LPARAM)&g_api.gameWnd); if (!g_api.gameWnd) Sleep(100); }
     if (!ga || !g_api.gameWnd) {
-        MessageBoxW(nullptr, L"Survival Machine wurde nicht erkannt (GameAssembly.dll oder Spielfenster fehlt).", L"SM Trainer", MB_ICONERROR | MB_TOPMOST);
+        MessageBoxW(nullptr, L"Survival Machine was not detected (GameAssembly.dll or game window missing).", L"SM Trainer", MB_ICONERROR | MB_TOPMOST);
         return 0;
     }
     g_origProc = (WNDPROC)SetWindowLongPtrW(g_api.gameWnd, GWLP_WNDPROC, (LONG_PTR)GameWndHook);

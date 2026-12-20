@@ -1,5 +1,5 @@
-// SMTrainer.exe - haengt den Inventar-Editor an das laufende Survival Machine.
-// Es werden keine Dateien im Spielordner veraendert.
+// SMTrainer.exe - attaches the inventory editor to the running Survival Machine.
+// No files in the game folder are modified.
 #define UNICODE
 #define _UNICODE
 #include <windows.h>
@@ -40,22 +40,22 @@ static bool HasModule(DWORD pid, const wchar_t* name) {
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     DWORD pid = FindProcess();
-    if (!pid) { Msg(L"Survival Machine l\u00E4uft nicht.\n\nStarte zuerst das Spiel, lade einen Spielstand und starte dann den Trainer.", MB_ICONINFORMATION); return 1; }
+    if (!pid) { Msg(L"Survival Machine is not running.\n\nStart the game first, load a save and then start the trainer.", MB_ICONINFORMATION); return 1; }
 
-    // Alte Version (0.1.0/0.2.0) direkt geladen? Die laesst sich nicht austauschen.
+    // Old version (0.1.0/0.2.0) loaded directly? It cannot be replaced.
     if (HasModule(pid, CORE_DLL)) {
-        Msg(L"Im Spiel l\u00E4uft noch eine alte Version des Editors.\n\nBeende Survival Machine einmal komplett und starte es neu. "
-            L"Ab dieser Version lassen sich Updates dann ohne Neustart laden.", MB_ICONINFORMATION);
+        Msg(L"An old version of the editor is still running in the game.\n\nQuit Survival Machine completely once and start it again. "
+            L"From this version on, updates can be loaded without restarting.", MB_ICONINFORMATION);
         return 1;
     }
 
-    // Lader schon im Spiel? Dann Editor neu laden (neue Version wird automatisch uebernommen).
+    // Loader already in the game? Then reload the editor (a new version is picked up automatically).
     if (HasModule(pid, LOADER_DLL)) {
         wchar_t name[64];
         swprintf(name, 64, L"Local\\SMTrainerReload_%lu", pid);
         HANDLE ev = OpenEventW(EVENT_MODIFY_STATE, FALSE, name);
         if (ev) { SetEvent(ev); CloseHandle(ev); return 0; }
-        Msg(L"Der Editor ist geladen, reagiert aber nicht. Starte das Spiel neu, falls das so bleibt.", MB_ICONWARNING);
+        Msg(L"The editor is loaded but not responding. Restart the game if this persists.", MB_ICONWARNING);
         return 1;
     }
 
@@ -65,18 +65,18 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     if (!slash) return 1;
     wcscpy(slash + 1, CORE_DLL);
     if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) {
-        Msg(L"SMTrainerCore.dll fehlt. Sie muss im selben Ordner liegen wie SMTrainer.exe.", MB_ICONERROR);
+        Msg(L"SMTrainerCore.dll is missing. It must be in the same folder as SMTrainer.exe.", MB_ICONERROR);
         return 1;
     }
     wcscpy(slash + 1, LOADER_DLL);
     if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) {
-        Msg(L"SMTrainerLoader.dll fehlt. Sie muss im selben Ordner liegen wie SMTrainer.exe.", MB_ICONERROR);
+        Msg(L"SMTrainerLoader.dll is missing. It must be in the same folder as SMTrainer.exe.", MB_ICONERROR);
         return 1;
     }
 
     HANDLE proc = OpenProcess(PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION |
                               PROCESS_VM_WRITE | PROCESS_VM_READ, FALSE, pid);
-    if (!proc) { Msg(L"Kein Zugriff auf das Spiel. L\u00E4uft es als Administrator? Dann den Trainer ebenfalls als Administrator starten.", MB_ICONERROR); return 1; }
+    if (!proc) { Msg(L"No access to the game. Is it running as administrator? Then start the trainer as administrator too.", MB_ICONERROR); return 1; }
 
     size_t bytes = (wcslen(path) + 1) * sizeof(wchar_t);
     void* remote = VirtualAllocEx(proc, nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
@@ -92,7 +92,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     CloseHandle(proc);
 
     if (!th || code == 0) {
-        Msg(L"Der Trainer konnte nicht geladen werden.\nM\u00F6glicherweise blockiert ein Virenscanner den Vorgang.", MB_ICONERROR);
+        Msg(L"The trainer could not be loaded.\nAn antivirus program may be blocking it.", MB_ICONERROR);
         return 1;
     }
     return 0;
