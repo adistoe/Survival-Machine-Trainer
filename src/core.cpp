@@ -389,7 +389,7 @@ static std::vector<Il2CppObject*> CollectionStacks(Il2CppObject* coll) {
 // Fuegt einer Sammlung Items hinzu. stackTarget darf null sein. Liefert die hinzugefuegte Menge.
 // ---------------------------------------------------------------- Daten fuer die Oberflaeche
 struct CollEntry { Il2CppObject* coll; std::wstring label; };
-struct StackEntry { Il2CppObject* stack; std::wstring name; std::wstring id; int amount; };
+struct StackEntry { Il2CppObject* stack; std::wstring name; std::wstring id; int amount; float dur = -1, maxDur = 0; };
 struct DefEntry { Il2CppObject* def; std::wstring name; std::wstring id; };
 
 static std::vector<CollEntry> g_colls;
@@ -504,6 +504,8 @@ static int NetAddNew(Il2CppObject* coll, Il2CppObject* def, int amount) {
 }
 
 static bool BoolCall(Il2CppObject* obj, const char* m);
+static float GetDur(Il2CppObject* item);
+static float MaxDur(Il2CppObject* def);
 
 // ---------------------------------------------------------------- Anzeigenamen
 // Das Spiel uebersetzt Item-Namen ueber Unity Localization (LocalizeItemView). Wir lesen
@@ -736,6 +738,8 @@ static std::wstring MT_LoadStacks(Il2CppObject* coll) {
         if (!item) continue;
         StackEntry e{s, L"", L"", StackAmount(s)};
         ItemNames(item, e.name, e.id);
+        Il2CppObject* def = CallByName(item, "get_ItemDefinition");
+        if (def && IsUniqueDef(def)) { e.dur = GetDur(item); e.maxDur = MaxDur(def); }
         g_stacks.push_back(e);
     }
     std::sort(g_stacks.begin(), g_stacks.end(), [](const StackEntry& a, const StackEntry& b) {
@@ -770,6 +774,71 @@ static std::wstring MT_Delete(Il2CppObject* coll, Il2CppObject* stack) {
     int removed = NetRemoveItem(coll, item, StackAmount(stack));
     if (removed <= 0) return L"L\u00F6schen fehlgeschlagen: " + W(g_lastError.empty() ? "Spiel hat abgelehnt" : g_lastError);
     return L"Gel\u00F6scht (" + std::to_wstring(removed) + L").";
+}
+
+// ---------------------------------------------------------------- Haltbarkeit / Reparieren
+// Das Spiel speichert den Zustand von Einzelstuecken als "Durability" (Inventory.Get/SetDurability).
+static float GetDur(Il2CppObject* item) {
+    const MethodInfo* m = FindMethodPrefix(A.inventory, "GetDurability", {"Item"});
+    if (!m) return -1;
+    bool ok; Il2CppObject* r = Call(m, nullptr, {item}, &ok);
+    return (ok && r) ? *(float*)il2cpp_object_unbox(r) : -1;
+}
+
+// Maximaler Zustand: zuerst ueber InventoryProcessor.HasMaxHealth die Skala bestimmen (1 oder 100),
+// sonst den Zustand des Standard-Items der Definition nehmen.
+static float g_durScale = 0;
+static float MaxDur(Il2CppObject* def) {
+    if (g_durScale == 0) {
+        g_durScale = -1;
+        if (Il2CppClass* ip = FindClass("", "InventoryProcessor"))
+            if (const MethodInfo* hm = FindMethodPrefix(ip, "HasMaxHealth", {"Single"})) {
+                float one = 1.0f, hundred = 100.0f;
+                bool ok1, ok2;
+                Il2CppObject* r1 = Call(hm, nullptr, {&one}, &ok1);
+                Il2CppObject* r2 = Call(hm, nullptr, {&hundred}, &ok2);
+                bool b1 = ok1 && r1 && *(bool*)il2cpp_object_unbox(r1);
+                bool b2 = ok2 && r2 && *(bool*)il2cpp_object_unbox(r2);
+                g_durScale = b1 ? 1.0f : (b2 ? 100.0f : -1);
+                Log("Haltbarkeit: Skala %g", g_durScale);
+            }
+    }
+    if (g_durScale > 0) return g_durScale;
+    return DefaultDurability(def);
+}
+
+static bool RepairItem(Il2CppObject* coll, Il2CppObject* stack) {
+    Il2CppObject* item = CallByName(stack, "get_Item");
+    Il2CppObject* def = item ? CallByName(item, "get_ItemDefinition") : nullptr;
+    if (!def || !IsUniqueDef(def)) return false;
+    float cur = GetDur(item), mx = MaxDur(def);
+    if (cur < 0 || mx <= 0 || cur >= mx) return false;
+    const MethodInfo* m = FindMethodPrefix(A.inventory, "SetDurability", {"Item", "Single"});
+    if (!m) { g_lastError = "SetDurability nicht gefunden"; return false; }
+    bool ok; Call(m, nullptr, {item, &mx}, &ok);
+    return ok && GetDur(item) >= mx - 0.001f;
+}
+
+static void NotifyCollChanged(Il2CppObject* coll) {
+    if (const MethodInfo* m = FindMethod(il2cpp_object_get_class(coll), "CallOnItemCollectionUpdate", 0)) Call(m, coll, {});
+}
+
+static std::wstring MT_Repair(Il2CppObject* coll, Il2CppObject* stack) {
+    g_lastError.clear();
+    if (!StillInGame(coll)) return L"Dieses Inventar existiert nicht mehr. Bitte \u201EAktualisieren\u201C.";
+    int n = 0, cand = 0;
+    for (Il2CppObject* s : CollectionStacks(coll)) {
+        if (stack && s != stack) continue;
+        Il2CppObject* item = CallByName(s, "get_Item");
+        Il2CppObject* def = item ? CallByName(item, "get_ItemDefinition") : nullptr;
+        if (!def || !IsUniqueDef(def)) continue;
+        cand++;
+        if (RepairItem(coll, s)) n++;
+    }
+    if (n > 0) NotifyCollChanged(coll);
+    if (stack && cand == 0) return L"Dieses Item hat keinen Zustand (nur Werkzeuge, Waffen und Ausr\u00FCstung).";
+    if (n == 0) return g_lastError.empty() ? L"Nichts zu reparieren, alles ist schon in bestem Zustand." : L"Reparieren fehlgeschlagen: " + W(g_lastError);
+    return std::to_wstring(n) + L" Item" + (n == 1 ? L"" : L"s") + L" repariert.";
 }
 
 // Liefert alle Sammlungen, die ein Item dieser Definition enthalten.
@@ -981,7 +1050,7 @@ static bool RunOnMain(std::function<void()> fn, UINT timeoutMs = 15000) {
 // ---------------------------------------------------------------- Oberflaeche
 enum {
     ID_COLLS = 100, ID_ITEMS, ID_REFRESH, ID_AMOUNT, ID_SETAMOUNT, ID_DELETE,
-    ID_SEARCH, ID_DEFS, ID_ADDAMOUNT, ID_ADD, ID_STATUS, ID_COLLSEARCH, ID_DIAG, ID_RELOAD, ID_FIND
+    ID_SEARCH, ID_DEFS, ID_ADDAMOUNT, ID_ADD, ID_STATUS, ID_COLLSEARCH, ID_DIAG, ID_RELOAD, ID_FIND, ID_REPAIR, ID_REPAIRALL
 };
 static HWND g_wnd, hColls, hCollSearch, hItems, hAmount, hSearch, hDefs, hAddAmount, hStatus;
 static std::vector<int> g_defView;    // Indizes in g_defs, die der Filter zeigt
@@ -1021,6 +1090,10 @@ static void FillItems() {
         ListView_SetItemText(hItems, (int)i, 1, (LPWSTR)g_stacks[i].id.c_str());
         std::wstring a = std::to_wstring(g_stacks[i].amount);
         ListView_SetItemText(hItems, (int)i, 2, (LPWSTR)a.c_str());
+        std::wstring z;
+        if (g_stacks[i].dur >= 0 && g_stacks[i].maxDur > 0)
+            z = std::to_wstring((int)(g_stacks[i].dur / g_stacks[i].maxDur * 100.0f + 0.5f)) + L" %";
+        ListView_SetItemText(hItems, (int)i, 3, (LPWSTR)z.c_str());
     }
 }
 
@@ -1097,12 +1170,15 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         MakeCtl(L"BUTTON", L"Neu laden", BS_PUSHBUTTON | WS_TABSTOP, 202, 468, 90, 28, ID_RELOAD);
 
         MakeCtl(L"STATIC", L"Items:", 0, 320, 10, 440, 18, 0);
-        hItems = MakeCtl(WC_LISTVIEWW, L"", WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_TABSTOP, 320, 30, 440, 390, ID_ITEMS);
+        hItems = MakeCtl(WC_LISTVIEWW, L"", WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_TABSTOP, 320, 30, 440, 358, ID_ITEMS);
         ListView_SetExtendedListViewStyle(hItems, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
         LVCOLUMNW col{}; col.mask = LVCF_TEXT | LVCF_WIDTH;
-        col.pszText = (LPWSTR)L"Name"; col.cx = 190; ListView_InsertColumn(hItems, 0, &col);
-        col.pszText = (LPWSTR)L"ID"; col.cx = 160; ListView_InsertColumn(hItems, 1, &col);
-        col.pszText = (LPWSTR)L"Anzahl"; col.cx = 65; ListView_InsertColumn(hItems, 2, &col);
+        col.pszText = (LPWSTR)L"Name"; col.cx = 165; ListView_InsertColumn(hItems, 0, &col);
+        col.pszText = (LPWSTR)L"ID"; col.cx = 130; ListView_InsertColumn(hItems, 1, &col);
+        col.pszText = (LPWSTR)L"Anzahl"; col.cx = 60; ListView_InsertColumn(hItems, 2, &col);
+        col.pszText = (LPWSTR)L"Zustand"; col.cx = 62; ListView_InsertColumn(hItems, 3, &col);
+        MakeCtl(L"BUTTON", L"Reparieren", BS_PUSHBUTTON | WS_TABSTOP, 320, 394, 140, 28, ID_REPAIR);
+        MakeCtl(L"BUTTON", L"Alle in diesem Inventar reparieren", BS_PUSHBUTTON | WS_TABSTOP, 466, 394, 294, 28, ID_REPAIRALL);
         MakeCtl(L"STATIC", L"Neue Anzahl:", 0, 320, 432, 80, 18, 0);
         hAmount = MakeCtl(L"EDIT", L"", WS_BORDER | ES_NUMBER | WS_TABSTOP, 400, 428, 80, 24, ID_AMOUNT);
         MakeCtl(L"BUTTON", L"Anzahl setzen", BS_PUSHBUTTON | WS_TABSTOP, 488, 426, 120, 28, ID_SETAMOUNT);
@@ -1159,6 +1235,18 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 if (!RunOnMain([&] { res = MT_Delete(coll, st); })) res = L"Spiel antwortet nicht.";
             }
             ReloadStacks(s);
+            SetStatus(res);
+            return 0;
+        }
+        if (id == ID_REPAIR || id == ID_REPAIRALL) {
+            int c = SelColl(), st = SelStack();
+            if (c < 0) { SetStatus(L"Bitte zuerst ein Inventar ausw\u00E4hlen."); return 0; }
+            if (id == ID_REPAIR && st < 0) { SetStatus(L"Bitte ein Item ausw\u00E4hlen."); return 0; }
+            Il2CppObject* coll = g_colls[c].coll;
+            Il2CppObject* stack = id == ID_REPAIR ? g_stacks[st].stack : nullptr;
+            std::wstring res;
+            if (!RunOnMain([&] { res = MT_Repair(coll, stack); })) res = L"Spiel antwortet nicht.";
+            ReloadStacks(st);
             SetStatus(res);
             return 0;
         }
