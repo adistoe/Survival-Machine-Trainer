@@ -1140,7 +1140,7 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             SetStatus(res);
             return 0;
         }
-        if (id == ID_COLLS && code == LBN_SELCHANGE) { ReloadStacks(); SetStatus(L""); return 0; }
+        if (id == ID_COLLS && code == LBN_SELCHANGE) { SetWindowTextW(hAmount, L""); ReloadStacks(); SetStatus(L""); return 0; }
         if (id == ID_COLLSEARCH && code == EN_CHANGE) { FillColls(); g_stacks.clear(); FillItems(); return 0; }
         if (id == ID_SEARCH && code == EN_CHANGE) { FillDefs(); return 0; }
         if (id == ID_SETAMOUNT || id == ID_DELETE) {
