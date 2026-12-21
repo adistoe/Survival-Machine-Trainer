@@ -1429,7 +1429,7 @@ static DWORD WINAPI UiThread(LPVOID ready) {
     RegisterClassW(&wc);
     RECT r{0, 0, 1030, 515};
     AdjustWindowRect(&r, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, FALSE);
-    HWND w = CreateWindowExW(WS_EX_TOPMOST, L"SMTrainerWnd", L"Survival Machine \u2013 Inventory Editor (v0.11.0)",
+    HWND w = CreateWindowExW(0, L"SMTrainerWnd", L"Survival Machine \u2013 Inventory Editor (v0.11.0)",
                              WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
                              g_api->winX, g_api->winY, r.right - r.left, r.bottom - r.top, nullptr, nullptr, g_self, nullptr);
     ShowWindow(w, SW_SHOW);
