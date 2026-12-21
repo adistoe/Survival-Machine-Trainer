@@ -1068,6 +1068,59 @@ static std::wstring MT_RepairMachine() {
            (repaired < damaged ? L" (see SMTrainer.log)" : L"");
 }
 
+// ---------------------------------------------------------------- Kill all zombies
+// Damage is applied through Health.Damage(amount, attacker) with the local player's NetworkObject
+// as attacker, so the game credits the kill to the player (kill counters, loot, quests).
+static Il2CppObject* LocalPlayerNetworkObject() {
+    Il2CppClass* spd = FindClass("", "SavePlayerData");
+    if (!spd) return nullptr;
+    Il2CppClass* noClass = FindClass("Fusion", "NetworkObject");
+    for (Il2CppObject* p : FindSceneObjects(spd)) {
+        if (!BoolCall(p, "get_HasInputAuthority")) continue;
+        bool ok;
+        // Fusion exposes the owning NetworkObject as property or field depending on the version.
+        if (Il2CppObject* no = CallByName(p, "get_Object", {}, &ok)) return no;
+        if (Il2CppObject* no = FieldObj(p, "Object")) return no;
+        // Last resort: the NetworkObject component on the player's GameObject.
+        Il2CppObject* go = CallByName(p, "get_gameObject");
+        if (go && noClass && A.gameObject)
+            if (const MethodInfo* gc = FindMethodPrefix(A.gameObject, "GetComponent", {"Type"}))
+                if (il2cpp_method_get_param_count(gc) == 1)
+                    if (Il2CppObject* no = Call(gc, go, {TypeObject(noClass)}, &ok)) return no;
+    }
+    return nullptr;
+}
+
+static std::wstring MT_KillAllZombies() {
+    g_lastError.clear();
+    Il2CppClass* ec = FindClass("", "EnemyController");
+    if (!ec) return L"EnemyController class not found.";
+    Il2CppObject* attacker = LocalPlayerNetworkObject();
+    if (!attacker) Log("Kill all: local player NetworkObject not found, kills will not be credited");
+    int alive = 0, killed = 0;
+    for (Il2CppObject* e : FindSceneObjects(ec)) {
+        if (!BoolCall(e, "get_IsAlive")) continue;
+        Il2CppObject* h = FieldObj(e, "myHealth");
+        if (!h) continue;
+        alive++;
+        float hp = HealthVal(h, "get_HealthValue"), sh = HealthVal(h, "get_ShieldValue");
+        float amount = (hp > 0 ? hp : 0) + (sh > 0 ? sh : 0);
+        amount = amount * 10.0f + 10000.0f;   // generous margin for armor/difficulty modifiers
+        bool ok = false;
+        if (attacker)
+            if (const MethodInfo* m = FindMethodPrefix(il2cpp_object_get_class(h), "Damage", {"Single", "NetworkObject"}))
+                if (il2cpp_method_get_param_count(m) == 2) Call(m, h, {&amount, attacker}, &ok);
+        if (!BoolCall(h, "IsAlive")) { killed++; continue; }
+        // Fallback (not credited to a player): immediate death
+        if (const MethodInfo* d = FindMethod(il2cpp_object_get_class(h), "ImmediateDeath", 0)) Call(d, h, {}, &ok);
+        if (!BoolCall(h, "IsAlive")) killed++;
+    }
+    Log("Kill all: %d alive, %d killed, attacker %s", alive, killed, attacker ? "set" : "missing");
+    if (alive == 0) return L"No living zombies found nearby.";
+    return std::to_wstring(killed) + L" of " + std::to_wstring(alive) + L" zombies killed" +
+           (attacker ? L" (credited to you)." : L" (could not be credited to you).");
+}
+
 // Returns all collections containing an item of this definition.
 static std::vector<std::pair<Il2CppObject*, int>> g_found;
 static std::wstring MT_Find(Il2CppObject* def) {
@@ -1270,7 +1323,7 @@ static bool RunOnMain(std::function<void()> fn, UINT timeoutMs = 15000) {
 // ---------------------------------------------------------------- UI
 enum {
     ID_COLLS = 100, ID_ITEMS, ID_REFRESH, ID_AMOUNT, ID_SETAMOUNT, ID_DELETE,
-    ID_SEARCH, ID_DEFS, ID_ADDAMOUNT, ID_ADD, ID_STATUS, ID_COLLSEARCH, ID_DIAG, ID_RELOAD, ID_FIND, ID_REPAIR, ID_REPAIRALL, ID_LANG, ID_MACHINE
+    ID_SEARCH, ID_DEFS, ID_ADDAMOUNT, ID_ADD, ID_STATUS, ID_COLLSEARCH, ID_DIAG, ID_RELOAD, ID_FIND, ID_REPAIR, ID_REPAIRALL, ID_LANG, ID_MACHINE, ID_KILLALL
 };
 static HWND g_wnd, hColls, hCollSearch, hItems, hAmount, hSearch, hDefs, hAddAmount, hStatus;
 static std::vector<int> g_defView;    // indices into g_defs shown by the filter
@@ -1498,6 +1551,7 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         MakeCtl(L"BUTTON", L"Find", BS_PUSHBUTTON | WS_TABSTOP, 964, 426, 56, 28, ID_FIND);
 
         MakeCtl(L"BUTTON", L"Repair machine", BS_PUSHBUTTON | WS_TABSTOP, 10, 506, 140, 28, ID_MACHINE);
+        MakeCtl(L"BUTTON", L"Kill all zombies", BS_PUSHBUTTON | WS_TABSTOP, 156, 506, 136, 28, ID_KILLALL);
         hStatus = MakeCtl(L"STATIC", L"", SS_LEFT, 302, 474, 718, 60, ID_STATUS);
         PostMessageW(h, WM_COMMAND, ID_REFRESH, 0);
         SetTimer(h, AUTO_TIMER, AUTO_INTERVAL_MS, nullptr);
@@ -1559,9 +1613,11 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             SetStatus(res);
             return 0;
         }
-        if (id == ID_MACHINE) {
+        if (id == ID_MACHINE || id == ID_KILLALL) {
             std::wstring res;
-            if (!RunOnMain([&] { res = MT_RepairMachine(); }, 30000)) res = L"Game not responding.";
+            bool ok = id == ID_MACHINE ? RunOnMain([&] { res = MT_RepairMachine(); }, 30000)
+                                       : RunOnMain([&] { res = MT_KillAllZombies(); }, 30000);
+            if (!ok) res = L"Game not responding.";
             SetStatus(res);
             return 0;
         }
