@@ -18,6 +18,15 @@
 #include <cwctype>
 #include "il2cpp_api.h"
 #include "loader_api.h"
+#include "ui_strings.h"
+
+// UI language: true = German texts from ui_strings.h, false = English.
+static bool g_uiDe = false;
+static const wchar_t* T(const wchar_t* en) {
+    if (!g_uiDe || !en) return en;
+    for (const UiString& u : kUiStrings) if (!wcscmp(u.en, en)) return u.de;
+    return en;
+}
 
 // ---------------------------------------------------------------- API loading
 #define IL2CPP_DEF(ret, name, args) name##_t name = nullptr;
@@ -807,7 +816,7 @@ static void ItemNames(Il2CppObject* item, std::wstring& name, std::wstring& id) 
     Il2CppObject* def = CallByName(item, "get_ItemDefinition");
     id = UnityName(def);
     name = DisplayName(def);
-    if (id.empty()) id = L"(unknown)";
+    if (id.empty()) id = T(L"(unknown)");
 }
 
 // Reads a reference field of an object by name.
@@ -832,15 +841,15 @@ static std::unordered_map<Il2CppObject*, std::pair<int, std::wstring>> CollectRo
         for (Il2CppObject* p : FindSceneObjects(spd)) {
             bool me = BoolCall(p, "get_HasInputAuthority");
             if (Il2CppObject* inv = FieldObj(p, "playerInventory"))
-                roles[inv] = {me ? 0 : 2, me ? L"Your inventory" : L"Other player's inventory"};
+                roles[inv] = {me ? 0 : 2, me ? T(L"Your inventory") : T(L"Other player's inventory")};
             if (Il2CppObject* ch = FieldObj(p, "personalChest"))
-                roles[ch] = {me ? 1 : 3, me ? L"Your personal chest" : L"Other player's personal chest"};
+                roles[ch] = {me ? 1 : 3, me ? T(L"Your personal chest") : T(L"Other player's personal chest")};
         }
     }
     if (Il2CppClass* ss = FindClass("", "StorageSystem")) {
         for (Il2CppObject* s : FindSceneObjects(ss))
             if (Il2CppObject* inv = CallByName(s, "get_Inventory"))
-                if (!roles.count(inv)) roles[inv] = {4, L"Storage"};
+                if (!roles.count(inv)) roles[inv] = {4, T(L"Storage")};
     }
     return roles;
 }
@@ -850,6 +859,10 @@ static std::wstring MT_LoadInventories(bool quiet = false) {
     std::string err;
     if (!InitApi(err)) return W(err);
     g_colls.clear();
+    {
+        std::string code = g_lang == 1 ? "de" : g_lang == 2 ? "en" : GameLocaleCode();
+        g_uiDe = code.rfind("de", 0) == 0;
+    }
     auto roles = CollectRoles();
     g_localInvs.clear();
     for (auto& r : roles) if (r.second.first <= 1) g_localInvs.insert(r.first);
@@ -864,7 +877,7 @@ static std::wstring MT_LoadInventories(bool quiet = false) {
         for (Il2CppObject* c : ListItems(CallByName(inv, "get_ItemCollectionsReadOnly"))) {
             std::wstring cname = StrW((Il2CppString*)CallByName(c, "get_Name"));
             size_t n = CollectionStacks(c).size();
-            std::wstring label = prefix + owner + L"  \u203A  " + (cname.empty() ? L"(no name)" : cname) +
+            std::wstring label = prefix + owner + L"  \u203A  " + (cname.empty() ? T(L"(no name)") : cname) +
                                  L"  (" + std::to_wstring(n) + L")";
             tmp.push_back({prio, {c, label}});
         }
@@ -898,8 +911,8 @@ static std::wstring MT_LoadInventories(bool quiet = false) {
     }
     if (!quiet) Log("%zu collections (%zu with role), %zu item definitions", g_colls.size(), roles.size(), g_defs.size());
     if (g_colls.empty())
-        return L"No inventories found. Load a save first, then click \u201CRefresh\u201D.";
-    return std::to_wstring(g_colls.size()) + L" inventories/storages and " + std::to_wstring(g_defs.size()) + L" item types found. \u2605 = players and storage.";
+        return T(L"No inventories found. Load a save first, then click \u201CRefresh\u201D.");
+    return std::to_wstring(g_colls.size()) + T(L" inventories/storages and ") + std::to_wstring(g_defs.size()) + T(L" item types found. \u2605 = players and storage.");
 }
 
 static std::wstring MT_SetLanguage(int lang) {
@@ -910,13 +923,13 @@ static std::wstring MT_SetLanguage(int lang) {
     g_tableLocale = "\x01";   // force rebuilding the name table
     std::wstring r = MT_LoadInventories();
     if (g_tableNames.empty() && !L.ok)
-        return L"No texts found for this language (it may not be loaded in the game). Names are derived from the ID.";
+        return T(L"No texts found for this language (it may not be loaded in the game). Names are derived from the ID.");
     return r;
 }
 
 static std::wstring MT_LoadStacks(Il2CppObject* coll) {
     g_stacks.clear();
-    if (!StillInGame(coll)) return L"This inventory no longer exists. Please click \u201CRefresh\u201D.";
+    if (!StillInGame(coll)) return T(L"This inventory no longer exists. Please click \u201CRefresh\u201D.");
     for (Il2CppObject* s : CollectionStacks(coll)) {
         Il2CppObject* item = CallByName(s, "get_Item");
         if (!item) continue;
@@ -930,34 +943,34 @@ static std::wstring MT_LoadStacks(Il2CppObject* coll) {
         const std::wstring& x = a.name.empty() ? a.id : a.name;
         const std::wstring& y = b.name.empty() ? b.id : b.name;
         return _wcsicmp(x.c_str(), y.c_str()) < 0; });
-    return std::to_wstring(g_stacks.size()) + L" entries.";
+    return std::to_wstring(g_stacks.size()) + T(L" entries.");
 }
 
 static std::wstring MT_SetAmount(Il2CppObject* coll, Il2CppObject* stack, int target) {
     g_lastError.clear();
-    if (!StillInGame(coll) || !StackInColl(coll, stack)) return L"Entry no longer exists. The list was reloaded.";
+    if (!StillInGame(coll) || !StackInColl(coll, stack)) return T(L"Entry no longer exists. The list was reloaded.");
     Il2CppObject* item = CallByName(stack, "get_Item");
     int cur = StackAmount(stack);
-    if (target == cur) return L"Amount unchanged.";
+    if (target == cur) return T(L"Amount unchanged.");
     if (target > cur) {
         int want = target - cur;
         Il2CppObject* def = CallByName(item, "get_ItemDefinition");
         int added = (def && IsUniqueDef(def)) ? NetAddNew(coll, def, want) : NetAddItem(coll, item, want);
-        if (added <= 0) return L"Adding failed: " + W(g_lastError.empty() ? "rejected by the game (storage full or stack limit?)" : g_lastError);
-        return std::to_wstring(added) + L" added" + (added < want ? L" (limit reached)." : L".");
+        if (added <= 0) return T(L"Adding failed: ") + W(g_lastError.empty() ? "rejected by the game (storage full or stack limit?)" : g_lastError);
+        return std::to_wstring(added) + T(L" added") + (added < want ? T(L" (limit reached).") : L".");
     }
     int removed = NetRemoveItem(coll, item, cur - target);
-    if (removed <= 0) return L"Removing failed: " + W(g_lastError.empty() ? "rejected by the game" : g_lastError);
-    return std::to_wstring(removed) + L" entfernt.";
+    if (removed <= 0) return T(L"Removing failed: ") + W(g_lastError.empty() ? "rejected by the game" : g_lastError);
+    return std::to_wstring(removed) + T(L" removed.");
 }
 
 static std::wstring MT_Delete(Il2CppObject* coll, Il2CppObject* stack) {
     g_lastError.clear();
-    if (!StillInGame(coll) || !StackInColl(coll, stack)) return L"Entry no longer exists. The list was reloaded.";
+    if (!StillInGame(coll) || !StackInColl(coll, stack)) return T(L"Entry no longer exists. The list was reloaded.");
     Il2CppObject* item = CallByName(stack, "get_Item");
     int removed = NetRemoveItem(coll, item, StackAmount(stack));
-    if (removed <= 0) return L"Deleting failed: " + W(g_lastError.empty() ? "rejected by the game" : g_lastError);
-    return L"Deleted (" + std::to_wstring(removed) + L").";
+    if (removed <= 0) return T(L"Deleting failed: ") + W(g_lastError.empty() ? "rejected by the game" : g_lastError);
+    return T(L"Deleted (") + std::to_wstring(removed) + L").";
 }
 
 // ---------------------------------------------------------------- Durability / repair
@@ -1055,7 +1068,7 @@ static void NotifyCollChanged(Il2CppObject* coll) {
 
 static std::wstring MT_Repair(Il2CppObject* coll, Il2CppObject* stack) {
     g_lastError.clear();
-    if (!StillInGame(coll)) return L"This inventory no longer exists. Please click \u201CRefresh\u201D.";
+    if (!StillInGame(coll)) return T(L"This inventory no longer exists. Please click \u201CRefresh\u201D.");
     int n = 0, cand = 0;
     for (Il2CppObject* s : CollectionStacks(coll)) {
         if (stack && s != stack) continue;
@@ -1066,9 +1079,9 @@ static std::wstring MT_Repair(Il2CppObject* coll, Il2CppObject* stack) {
         if (RepairItem(coll, s)) n++;
     }
     if (n > 0) NotifyCollChanged(coll);
-    if (stack && cand == 0) return L"This item has no durability (only tools, weapons and gear do).";
-    if (n == 0) return g_lastError.empty() ? L"Nothing to repair, everything is already in perfect condition." : L"Repair failed: " + W(g_lastError);
-    return std::to_wstring(n) + L" Item" + (n == 1 ? L"" : L"s") + L" repariert.";
+    if (stack && cand == 0) return T(L"This item has no durability (only tools, weapons and gear do).");
+    if (n == 0) return g_lastError.empty() ? std::wstring(T(L"Nothing to repair, everything is already in perfect condition.")) : T(L"Repair failed: ") + W(g_lastError);
+    return std::to_wstring(n) + T(L" item(s) repaired.");
 }
 
 // ---------------------------------------------------------------- Machine repair
@@ -1101,9 +1114,9 @@ static std::wstring MT_RepairMachine() {
         if (HealthVal(h, "get_HealthValue") >= mx - 0.01f) repaired++;
     }
     Log("Machine repair: %d damaged, %d repaired", damaged, repaired);
-    if (damaged == 0) return L"Nothing to repair, the machine is in perfect condition.";
-    return std::to_wstring(repaired) + L" of " + std::to_wstring(damaged) + L" damaged parts repaired." +
-           (repaired < damaged ? L" (see SMTrainer.log)" : L"");
+    if (damaged == 0) return T(L"Nothing to repair, the machine is in perfect condition.");
+    return std::to_wstring(repaired) + T(L" of ") + std::to_wstring(damaged) + T(L" damaged parts repaired.") +
+           (repaired < damaged ? T(L" (see SMTrainer.log)") : L"");
 }
 
 // ---------------------------------------------------------------- Kill all zombies
@@ -1154,9 +1167,9 @@ static std::wstring MT_KillAllZombies() {
         if (!BoolCall(h, "IsAlive")) killed++;
     }
     Log("Kill all: %d alive, %d killed, attacker %s", alive, killed, attacker ? "set" : "missing");
-    if (alive == 0) return L"No living zombies found nearby.";
-    return std::to_wstring(killed) + L" of " + std::to_wstring(alive) + L" zombies killed" +
-           (attacker ? L" (credited to you)." : L" (could not be credited to you).");
+    if (alive == 0) return T(L"No living zombies found nearby.");
+    return std::to_wstring(killed) + T(L" of ") + std::to_wstring(alive) + T(L" zombies killed") +
+           (attacker ? T(L" (credited to you).") : T(L" (could not be credited to you)."));
 }
 
 // Returns all collections containing an item of this definition.
@@ -1168,17 +1181,17 @@ static std::wstring MT_Find(Il2CppObject* def) {
         int n = CollAmountOfDef(c.coll, def);
         if (n > 0) { g_found.push_back({c.coll, n}); total += n; }
     }
-    if (g_found.empty()) return L"\u201C" + DisplayName(def) + L"\u201D is not in any loaded inventory.";
-    return L"\u201C" + DisplayName(def) + L"\u201D found: " + std::to_wstring(total) + L" pieces in " +
-           std::to_wstring(g_found.size()) + L" inventories (left list filtered, \u201CRefresh\u201D clears the filter).";
+    if (g_found.empty()) return L"\u201C" + DisplayName(def) + T(L"\u201D is not in any loaded inventory.");
+    return L"\u201C" + DisplayName(def) + T(L"\u201D found: ") + std::to_wstring(total) + T(L" pieces in ") +
+           std::to_wstring(g_found.size()) + T(L" inventories (left list filtered, \u201CRefresh\u201D clears the filter).");
 }
 
 static std::wstring MT_AddNew(Il2CppObject* coll, Il2CppObject* def, int amount) {
     g_lastError.clear();
-    if (!StillInGame(coll)) return L"This inventory no longer exists. Please click \u201CRefresh\u201D.";
+    if (!StillInGame(coll)) return T(L"This inventory no longer exists. Please click \u201CRefresh\u201D.");
     int added = NetAddNew(coll, def, amount);
-    if (added <= 0) return L"Adding failed: " + W(g_lastError.empty() ? "rejected by the game (storage full or item not allowed here?)" : g_lastError);
-    return std::to_wstring(added) + L" \u00D7 " + UnityName(def) + L" added" + (added < amount ? L" (limit reached)." : L".");
+    if (added <= 0) return T(L"Adding failed: ") + W(g_lastError.empty() ? "rejected by the game (storage full or item not allowed here?)" : g_lastError);
+    return std::to_wstring(added) + L" \u00D7 " + UnityName(def) + T(L" added") + (added < amount ? T(L" (limit reached).") : L".");
 }
 
 // ---------------------------------------------------------------- Diagnostics
@@ -1273,7 +1286,7 @@ static std::wstring MT_Diagnose() {
     wchar_t* slash = wcsrchr(path, L'\\');
     wcscpy(slash ? slash + 1 : path, L"SMTrainer-Diagnostics.txt");
     g_diag = _wfopen(path, L"w");
-    if (!g_diag) return L"Could not write the diagnostics file.";
+    if (!g_diag) return T(L"Could not write the diagnostics file.");
 
     D("\n=== Runtime: machine and enemies ===");
     for (const char* cn : {"WeakPoint", "StructureHealth", "Structure", "WeakPointSystem", "EnemyController",
@@ -1344,7 +1357,7 @@ static std::wstring MT_Diagnose() {
 
     fclose(g_diag); g_diag = nullptr;
     Log("Diagnostics written");
-    return L"Diagnostics saved: SMTrainer-Diagnostics.txt (next to SMTrainerCore.dll).";
+    return T(L"Diagnostics saved: SMTrainer-Diagnostics.txt (next to SMTrainerCore.dll).");
 }
 
 // ---------------------------------------------------------------- Main-thread dispatch
@@ -1370,6 +1383,7 @@ static bool g_findActive = false;     // left list restricted to the locations o
 static HFONT g_font;
 static const UINT WM_TRAINER_STOP = WM_APP + 0x3B0;
 
+static void ApplyUiLanguage(bool force = false);
 static void SetStatus(const std::wstring& s) { SetWindowTextW(hStatus, s.c_str()); }
 
 static std::wstring Lower(std::wstring s) { for (auto& ch : s) ch = towlower(ch); return s; }
@@ -1447,7 +1461,8 @@ static int ReadInt(HWND edit, bool& ok) {
 static void Refresh() {
     g_findActive = false;
     std::wstring msg;
-    if (!RunOnMain([&] { msg = MT_LoadInventories(); })) msg = L"Game not responding (is it loading?).";
+    if (!RunOnMain([&] { msg = MT_LoadInventories(); })) msg = T(L"Game not responding (is it loading?).");
+    ApplyUiLanguage();
     FillColls(); FillDefs();
     g_stacks.clear(); FillItems();
     SetStatus(msg);
@@ -1458,7 +1473,7 @@ static void ReloadStacks(int keepSel = -1) {
     if (c < 0) { g_stacks.clear(); FillItems(); return; }
     std::wstring msg;
     Il2CppObject* coll = g_colls[c].coll;
-    if (!RunOnMain([&] { msg = MT_LoadStacks(coll); })) msg = L"Game not responding.";
+    if (!RunOnMain([&] { msg = MT_LoadStacks(coll); })) msg = T(L"Game not responding.");
     FillItems();
     if (keepSel >= 0 && keepSel < (int)g_stacks.size())
         ListView_SetItemState(hItems, keepSel, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
@@ -1509,6 +1524,7 @@ static void AutoRefresh() {
         std::vector<std::wstring> before;
         for (auto& e : g_colls) before.push_back(e.label);
         if (RunOnMain([&] { MT_LoadInventories(true); }, 3000)) {
+            ApplyUiLanguage();
             std::vector<std::wstring> after;
             for (auto& e : g_colls) after.push_back(e.label);
             if (before != after) {
@@ -1538,10 +1554,35 @@ static void AutoRefresh() {
     g_busy = false;
 }
 
+// Controls with a translatable caption (English source text) for switching the UI language.
+static std::vector<std::pair<HWND, const wchar_t*>> g_captions;
+static bool g_appliedDe = false;
+static const wchar_t* kTitle = L"Survival Machine \u2013 Inventory Editor (v0.13.0)";
+
 static HWND MakeCtl(const wchar_t* cls, const wchar_t* text, DWORD style, int x, int y, int w, int h, int id, DWORD ex = 0) {
-    HWND c = CreateWindowExW(ex, cls, text, WS_CHILD | WS_VISIBLE | style, x, y, w, h, g_wnd, (HMENU)(INT_PTR)id, g_self, nullptr);
+    HWND c = CreateWindowExW(ex, cls, T(text), WS_CHILD | WS_VISIBLE | style, x, y, w, h, g_wnd, (HMENU)(INT_PTR)id, g_self, nullptr);
+    if (text && *text && wcscmp(cls, L"EDIT") != 0) g_captions.push_back({c, text});
     SendMessageW(c, WM_SETFONT, (WPARAM)g_font, TRUE);
     return c;
+}
+
+static void ApplyUiLanguage(bool force) {
+    if (!force && g_appliedDe == g_uiDe) return;
+    g_appliedDe = g_uiDe;
+    for (auto& c : g_captions) SetWindowTextW(c.first, T(c.second));
+    SetWindowTextW(g_wnd, T(kTitle));
+    const wchar_t* cols[] = {L"Name", L"ID", L"Amount", L"Durability"};
+    for (int i = 0; i < 4; i++) {
+        LVCOLUMNW col{}; col.mask = LVCF_TEXT; col.pszText = (LPWSTR)T(cols[i]);
+        ListView_SetColumn(hItems, i, &col);
+    }
+    if (HWND cb = GetDlgItem(g_wnd, ID_LANG)) {
+        int sel = (int)SendMessageW(cb, CB_GETCURSEL, 0, 0);
+        SendMessageW(cb, CB_RESETCONTENT, 0, 0);
+        for (const wchar_t* t : {L"As in game", L"German", L"English"}) SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)T(t));
+        SendMessageW(cb, CB_SETCURSEL, sel < 0 ? 0 : sel, 0);
+    }
+    InvalidateRect(g_wnd, nullptr, TRUE);
 }
 
 static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
@@ -1560,18 +1601,18 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         MakeCtl(L"STATIC", L"Names:", 0, 580, 10, 50, 18, 0);
         {
             HWND cb = MakeCtl(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 630, 5, 130, 200, ID_LANG);
-            SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)L"As in game");
-            SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)L"German");
-            SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)L"English");
+            SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)T(L"As in game"));
+            SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)T(L"German"));
+            SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)T(L"English"));
             SendMessageW(cb, CB_SETCURSEL, 0, 0);
         }
         hItems = MakeCtl(WC_LISTVIEWW, L"", WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_TABSTOP, 320, 30, 440, 358, ID_ITEMS);
         ListView_SetExtendedListViewStyle(hItems, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
         LVCOLUMNW col{}; col.mask = LVCF_TEXT | LVCF_WIDTH;
-        col.pszText = (LPWSTR)L"Name"; col.cx = 150; ListView_InsertColumn(hItems, 0, &col);
-        col.pszText = (LPWSTR)L"ID"; col.cx = 105; ListView_InsertColumn(hItems, 1, &col);
-        col.pszText = (LPWSTR)L"Amount"; col.cx = 52; ListView_InsertColumn(hItems, 2, &col);
-        col.pszText = (LPWSTR)L"Durability"; col.cx = 110; ListView_InsertColumn(hItems, 3, &col);
+        col.pszText = (LPWSTR)T(L"Name"); col.cx = 150; ListView_InsertColumn(hItems, 0, &col);
+        col.pszText = (LPWSTR)T(L"ID"); col.cx = 105; ListView_InsertColumn(hItems, 1, &col);
+        col.pszText = (LPWSTR)T(L"Amount"); col.cx = 52; ListView_InsertColumn(hItems, 2, &col);
+        col.pszText = (LPWSTR)T(L"Durability"); col.cx = 110; ListView_InsertColumn(hItems, 3, &col);
         MakeCtl(L"BUTTON", L"Repair", BS_PUSHBUTTON | WS_TABSTOP, 320, 394, 140, 28, ID_REPAIR);
         MakeCtl(L"BUTTON", L"Repair all in this inventory", BS_PUSHBUTTON | WS_TABSTOP, 466, 394, 294, 28, ID_REPAIRALL);
         MakeCtl(L"STATIC", L"New amount:", 0, 320, 432, 80, 18, 0);
@@ -1611,11 +1652,11 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         struct BusyGuard { bool prev; BusyGuard() : prev(g_busy) { g_busy = true; } ~BusyGuard() { g_busy = prev; } } busyGuard;
         int id = LOWORD(wp), code = HIWORD(wp);
         if (id == ID_REFRESH) { Refresh(); return 0; }
-        if (id == ID_RELOAD) { SetStatus(L"Reloading editor \u2026"); g_api->RequestReload(); return 0; }
+        if (id == ID_RELOAD) { SetStatus(T(L"Reloading editor \u2026")); g_api->RequestReload(); return 0; }
         if (id == ID_DIAG) {
-            SetStatus(L"Running diagnostics \u2026");
+            SetStatus(T(L"Running diagnostics \u2026"));
             std::wstring res;
-            if (!RunOnMain([&] { res = MT_Diagnose(); }, 120000)) res = L"Game not responding.";
+            if (!RunOnMain([&] { res = MT_Diagnose(); }, 120000)) res = T(L"Game not responding.");
             SetStatus(res);
             return 0;
         }
@@ -1624,18 +1665,18 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (id == ID_SEARCH && code == EN_CHANGE) { FillDefs(); return 0; }
         if (id == ID_SETAMOUNT || id == ID_DELETE) {
             int c = SelColl(), s = SelStack();
-            if (c < 0 || s < 0) { SetStatus(L"Please select an inventory and an item first."); return 0; }
+            if (c < 0 || s < 0) { SetStatus(T(L"Please select an inventory and an item first.")); return 0; }
             Il2CppObject* coll = g_colls[c].coll; Il2CppObject* st = g_stacks[s].stack;
             std::wstring res;
             if (id == ID_SETAMOUNT) {
                 bool ok; int v = ReadInt(hAmount, ok);
-                if (!ok) { SetStatus(L"Please enter a number between 0 and 1,000,000."); return 0; }
-                if (!RunOnMain([&] { res = (v == 0) ? MT_Delete(coll, st) : MT_SetAmount(coll, st, v); })) res = L"Game not responding.";
+                if (!ok) { SetStatus(T(L"Please enter a number between 0 and 1,000,000.")); return 0; }
+                if (!RunOnMain([&] { res = (v == 0) ? MT_Delete(coll, st) : MT_SetAmount(coll, st, v); })) res = T(L"Game not responding.");
             } else {
                 const std::wstring& nm = g_stacks[s].name.empty() ? g_stacks[s].id : g_stacks[s].name;
-                std::wstring q = L"Really delete \u201C" + nm + L"\u201D from this inventory?";
-                if (MessageBoxW(h, q.c_str(), L"Delete item", MB_YESNO | MB_ICONQUESTION) != IDYES) return 0;
-                if (!RunOnMain([&] { res = MT_Delete(coll, st); })) res = L"Game not responding.";
+                std::wstring q = T(L"Really delete \u201C") + nm + T(L"\u201D from this inventory?");
+                if (MessageBoxW(h, q.c_str(), T(L"Delete item"), MB_YESNO | MB_ICONQUESTION) != IDYES) return 0;
+                if (!RunOnMain([&] { res = MT_Delete(coll, st); })) res = T(L"Game not responding.");
             }
             ReloadStacks(s);
             SetStatus(res);
@@ -1643,10 +1684,11 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (id == ID_LANG && code == CBN_SELCHANGE) {
             int lang = (int)SendMessageW((HWND)lp, CB_GETCURSEL, 0, 0);
-            SetStatus(L"Loading names \u2026");
+            SetStatus(T(L"Loading names \u2026"));
             std::wstring res;
-            if (!RunOnMain([&] { res = MT_SetLanguage(lang); }, 60000)) res = L"Game not responding.";
+            if (!RunOnMain([&] { res = MT_SetLanguage(lang); }, 60000)) res = T(L"Game not responding.");
             g_findActive = false;
+            ApplyUiLanguage();
             FillColls(); FillDefs(); g_stacks.clear(); FillItems();
             SetStatus(res);
             return 0;
@@ -1655,28 +1697,28 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             std::wstring res;
             bool ok = id == ID_MACHINE ? RunOnMain([&] { res = MT_RepairMachine(); }, 30000)
                                        : RunOnMain([&] { res = MT_KillAllZombies(); }, 30000);
-            if (!ok) res = L"Game not responding.";
+            if (!ok) res = T(L"Game not responding.");
             SetStatus(res);
             return 0;
         }
         if (id == ID_REPAIR || id == ID_REPAIRALL) {
             int c = SelColl(), st = SelStack();
-            if (c < 0) { SetStatus(L"Please select an inventory first."); return 0; }
-            if (id == ID_REPAIR && st < 0) { SetStatus(L"Please select an item."); return 0; }
+            if (c < 0) { SetStatus(T(L"Please select an inventory first.")); return 0; }
+            if (id == ID_REPAIR && st < 0) { SetStatus(T(L"Please select an item.")); return 0; }
             Il2CppObject* coll = g_colls[c].coll;
             Il2CppObject* stack = id == ID_REPAIR ? g_stacks[st].stack : nullptr;
             std::wstring res;
-            if (!RunOnMain([&] { res = MT_Repair(coll, stack); })) res = L"Game not responding.";
+            if (!RunOnMain([&] { res = MT_Repair(coll, stack); })) res = T(L"Game not responding.");
             ReloadStacks(st);
             SetStatus(res);
             return 0;
         }
         if (id == ID_FIND) {
             int d = (int)SendMessageW(hDefs, LB_GETCURSEL, 0, 0);
-            if (d < 0 || d >= (int)g_defView.size()) { SetStatus(L"Please select an item on the right."); return 0; }
+            if (d < 0 || d >= (int)g_defView.size()) { SetStatus(T(L"Please select an item on the right.")); return 0; }
             Il2CppObject* def = g_defs[g_defView[d]].def;
             std::wstring res;
-            if (!RunOnMain([&] { res = MT_Find(def); }, 60000)) res = L"Game not responding.";
+            if (!RunOnMain([&] { res = MT_Find(def); }, 60000)) res = T(L"Game not responding.");
             g_findActive = !g_found.empty();
             SetWindowTextW(hCollSearch, L"");
             FillColls(); g_stacks.clear(); FillItems();
@@ -1686,12 +1728,12 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (id == ID_ADD) {
             int c = SelColl();
             int d = (int)SendMessageW(hDefs, LB_GETCURSEL, 0, 0);
-            if (c < 0 || d < 0 || d >= (int)g_defView.size()) { SetStatus(L"Please select an inventory on the left and an item on the right."); return 0; }
+            if (c < 0 || d < 0 || d >= (int)g_defView.size()) { SetStatus(T(L"Please select an inventory on the left and an item on the right.")); return 0; }
             bool ok; int v = ReadInt(hAddAmount, ok);
-            if (!ok || v == 0) { SetStatus(L"Please enter an amount between 1 and 1,000,000."); return 0; }
+            if (!ok || v == 0) { SetStatus(T(L"Please enter an amount between 1 and 1,000,000.")); return 0; }
             Il2CppObject* coll = g_colls[c].coll; Il2CppObject* def = g_defs[g_defView[d]].def;
             std::wstring res;
-            if (!RunOnMain([&] { res = MT_AddNew(coll, def, v); })) res = L"Game not responding.";
+            if (!RunOnMain([&] { res = MT_AddNew(coll, def, v); })) res = T(L"Game not responding.");
             ReloadStacks();
             SetStatus(res);
             return 0;
@@ -1730,7 +1772,7 @@ static DWORD WINAPI UiThread(LPVOID ready) {
     RegisterClassW(&wc);
     RECT r{0, 0, 1030, 548};
     AdjustWindowRect(&r, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, FALSE);
-    HWND w = CreateWindowExW(0, L"SMTrainerWnd", L"Survival Machine \u2013 Inventory Editor (v0.13.0)",
+    HWND w = CreateWindowExW(0, L"SMTrainerWnd", T(kTitle),
                              WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
                              g_api->winX, g_api->winY, r.right - r.left, r.bottom - r.top, nullptr, nullptr, g_self, nullptr);
     ShowWindow(w, SW_SHOW);
