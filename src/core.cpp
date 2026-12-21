@@ -739,7 +739,7 @@ static std::unordered_map<Il2CppObject*, std::pair<int, std::wstring>> CollectRo
 }
 
 // The MT_* functions below run on the game's main thread.
-static std::wstring MT_LoadInventories() {
+static std::wstring MT_LoadInventories(bool quiet = false) {
     std::string err;
     if (!InitApi(err)) return W(err);
     g_colls.clear();
@@ -789,7 +789,7 @@ static std::wstring MT_LoadInventories() {
             const std::wstring& y = b.name.empty() ? b.id : b.name;
             return _wcsicmp(x.c_str(), y.c_str()) < 0; });
     }
-    Log("%zu collections (%zu with role), %zu item definitions", g_colls.size(), roles.size(), g_defs.size());
+    if (!quiet) Log("%zu collections (%zu with role), %zu item definitions", g_colls.size(), roles.size(), g_defs.size());
     if (g_colls.empty())
         return L"No inventories found. Load a save first, then click \u201CRefresh\u201D.";
     return std::to_wstring(g_colls.size()) + L" inventories/storages and " + std::to_wstring(g_defs.size()) + L" item types found. \u2605 = players and storage.";
@@ -1254,6 +1254,79 @@ static void ReloadStacks(int keepSel = -1) {
     (void)msg;
 }
 
+// ---------------------------------------------------------------- Auto refresh
+// A timer reloads the item list every 2 s and the inventory list every 6 s.
+// Selection and scroll position are kept; nothing is redrawn if nothing changed.
+static const UINT_PTR AUTO_TIMER = 1;
+static const UINT AUTO_INTERVAL_MS = 2000;
+static bool g_busy = false;          // a user action (or its message box) is in progress
+static bool g_programmatic = false;  // list is being refilled by code, ignore selection events
+static int g_autoTick = 0;
+
+static bool SameStacks(const std::vector<StackEntry>& a, const std::vector<StackEntry>& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); i++)
+        if (a[i].stack != b[i].stack || a[i].amount != b[i].amount || a[i].name != b[i].name ||
+            (int)a[i].dur != (int)b[i].dur || (int)a[i].maxDur != (int)b[i].maxDur) return false;
+    return true;
+}
+
+static void RefillItemsKeepState(Il2CppObject* selStack) {
+    int top = ListView_GetTopIndex(hItems);
+    g_programmatic = true;
+    SendMessageW(hItems, WM_SETREDRAW, FALSE, 0);
+    FillItems();
+    for (size_t i = 0; i < g_stacks.size(); i++)
+        if (g_stacks[i].stack == selStack)
+            ListView_SetItemState(hItems, (int)i, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+    if (top > 0 && !g_stacks.empty()) {
+        RECT rc{}; ListView_GetItemRect(hItems, 0, &rc, LVIR_BOUNDS);
+        ListView_Scroll(hItems, 0, top * (rc.bottom - rc.top));
+    }
+    SendMessageW(hItems, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(hItems, nullptr, TRUE);
+    g_programmatic = false;
+}
+
+static void AutoRefresh() {
+    if (g_busy || !IsWindowVisible(g_wnd) || IsIconic(g_wnd)) return;
+    g_busy = true;
+    // Inventory list (every 3rd tick)
+    if (++g_autoTick % 3 == 0) {
+        int c = SelColl();
+        Il2CppObject* selColl = c >= 0 ? g_colls[c].coll : nullptr;
+        std::vector<std::wstring> before;
+        for (auto& e : g_colls) before.push_back(e.label);
+        if (RunOnMain([&] { MT_LoadInventories(true); }, 3000)) {
+            std::vector<std::wstring> after;
+            for (auto& e : g_colls) after.push_back(e.label);
+            if (before != after) {
+                int top = (int)SendMessageW(hColls, LB_GETTOPINDEX, 0, 0);
+                g_programmatic = true;
+                SendMessageW(hColls, WM_SETREDRAW, FALSE, 0);
+                FillColls();
+                for (size_t i = 0; i < g_collView.size(); i++)
+                    if (g_colls[g_collView[i]].coll == selColl) { SendMessageW(hColls, LB_SETCURSEL, i, 0); break; }
+                SendMessageW(hColls, LB_SETTOPINDEX, top, 0);
+                SendMessageW(hColls, WM_SETREDRAW, TRUE, 0);
+                InvalidateRect(hColls, nullptr, TRUE);
+                g_programmatic = false;
+            }
+        }
+    }
+    // Item list of the selected inventory (every tick)
+    int c = SelColl();
+    if (c >= 0) {
+        int s = SelStack();
+        Il2CppObject* selStack = s >= 0 ? g_stacks[s].stack : nullptr;
+        Il2CppObject* coll = g_colls[c].coll;
+        std::vector<StackEntry> before = g_stacks;
+        if (RunOnMain([&] { MT_LoadStacks(coll); }, 3000) && !SameStacks(before, g_stacks))
+            RefillItemsKeepState(selStack);
+    }
+    g_busy = false;
+}
+
 static HWND MakeCtl(const wchar_t* cls, const wchar_t* text, DWORD style, int x, int y, int w, int h, int id, DWORD ex = 0) {
     HWND c = CreateWindowExW(ex, cls, text, WS_CHILD | WS_VISIBLE | style, x, y, w, h, g_wnd, (HMENU)(INT_PTR)id, g_self, nullptr);
     SendMessageW(c, WM_SETFONT, (WPARAM)g_font, TRUE);
@@ -1306,17 +1379,23 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 
         hStatus = MakeCtl(L"STATIC", L"", SS_LEFT, 302, 474, 718, 36, ID_STATUS);
         PostMessageW(h, WM_COMMAND, ID_REFRESH, 0);
+        SetTimer(h, AUTO_TIMER, AUTO_INTERVAL_MS, nullptr);
         return 0;
     }
+    case WM_TIMER:
+        if (wp == AUTO_TIMER) AutoRefresh();
+        return 0;
     case WM_NOTIFY: {
         NMHDR* n = (NMHDR*)lp;
-        if (n->idFrom == ID_ITEMS && n->code == LVN_ITEMCHANGED) {
+        if (n->idFrom == ID_ITEMS && n->code == LVN_ITEMCHANGED && !g_programmatic) {
             int s = SelStack();
             if (s >= 0) SetWindowTextW(hAmount, std::to_wstring(g_stacks[s].amount).c_str());
         }
         return 0;
     }
     case WM_COMMAND: {
+        if (g_programmatic) return 0;
+        struct BusyGuard { bool prev; BusyGuard() : prev(g_busy) { g_busy = true; } ~BusyGuard() { g_busy = prev; } } busyGuard;
         int id = LOWORD(wp), code = HIWORD(wp);
         if (id == ID_REFRESH) { Refresh(); return 0; }
         if (id == ID_RELOAD) { SetStatus(L"Reloading editor \u2026"); g_api->RequestReload(); return 0; }
@@ -1404,6 +1483,7 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_DESTROY:
+        KillTimer(h, AUTO_TIMER);
         PostQuitMessage(0);
         return 0;
     case WM_CLOSE:
