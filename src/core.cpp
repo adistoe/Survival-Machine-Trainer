@@ -1028,10 +1028,25 @@ static bool RepairItem(Il2CppObject* coll, Il2CppObject* stack) {
     if (g_attrLogged < 3) { g_attrLogged++; LogAttributes(item, Narrow(UnityName(def)).c_str()); Log("Durability %g / maximum %g", cur, mx); }
     if (mx <= 0) { g_lastError = "maximum durability of this item is unknown (see SMTrainer.log)"; return false; }
     if (cur < 0 || cur >= mx) return false;
-    const MethodInfo* m = FindMethodPrefix(A.inventory, "SetDurability", {"Item", "Single"});
-    if (!m) { g_lastError = "SetDurability not found"; return false; }
-    bool ok; Call(m, nullptr, {item, &mx}, &ok);
-    return ok && GetDur(item) >= mx - 0.001f;
+    if (const MethodInfo* m = FindMethodPrefix(A.inventory, "SetDurability", {"Item", "Single"})) {
+        bool ok; Call(m, nullptr, {item, &mx}, &ok);
+        if (GetDur(item) >= mx - 0.001f) return true;
+    }
+    // Fallback: write the item's "Durability" attribute directly.
+    for (Il2CppObject* a : AttributeList(item)) {
+        std::string n = Lower8(Narrow(StrW((Il2CppString*)CallByName(a, "get_Name"))));
+        if (n != "durability") continue;
+        Il2CppClass* ac = il2cpp_object_get_class(a);
+        const MethodInfo* so = FindMethodPrefix(ac, "SetOverrideValue", {"Single"});
+        if (!so) so = FindMethodPrefix(ac, "SetValue", {"Single"});
+        if (!so) { Log("Repair: no setter on attribute %s", ClassName(ac).c_str()); break; }
+        bool ok; CallPrefix(so, a, {&mx}, &ok);
+        if (const MethodInfo* rv = FindMethod(il2cpp_object_get_class(item), "ReevaluateAttributes", 0)) Call(rv, item, {});
+        break;
+    }
+    bool done = GetDur(item) >= mx - 0.001f;
+    if (!done) { Log("Repair: durability still %g after both attempts", GetDur(item)); g_lastError = "the game did not accept the new durability (see SMTrainer.log)"; }
+    return done;
 }
 
 static void NotifyCollChanged(Il2CppObject* coll) {
