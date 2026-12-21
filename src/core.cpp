@@ -688,7 +688,8 @@ static std::wstring Prettify(const std::wstring& id) {
 // No item view with a localization setup exists while playing, so we read Unity Localization's
 // loaded StringTables directly: for the wanted language, every entry is indexed by a normalized
 // key (lowercase letters and digits only) and item IDs are looked up with the same normalization.
-static std::unordered_map<std::wstring, std::wstring> g_tableNames;   // normalized key -> text
+static std::unordered_map<std::wstring, std::wstring> g_tableNames;   // normalized key -> text (all tables)
+static std::unordered_map<std::wstring, std::wstring> g_itemNames;    // same, item definition tables only
 static std::string g_tableLocale;                                      // locale the map was built for
 static bool g_tablesTried = false;
 
@@ -714,6 +715,7 @@ static std::string GameLocaleCode() {
 
 static void BuildTableNames(const std::string& wanted) {
     g_tableNames.clear();
+    g_itemNames.clear();
     g_tableLocale = wanted;
     Il2CppClass* st = FindClass("UnityEngine.Localization.Tables", "StringTable");
     const MethodInfo* fa = A.resources ? FindMethod(A.resources, "FindObjectsOfTypeAll", 1, {"Type"}) : nullptr;
@@ -745,7 +747,10 @@ static void BuildTableNames(const std::string& wanted) {
             Il2CppObject* v = CallByName(te, "get_Value", {}, &ok);
             if (!v) v = CallByName(te, "get_LocalizedValue", {}, &ok);
             std::wstring text = StrW((Il2CppString*)v);
-            if (!text.empty()) g_tableNames.emplace(NormKey(StrW(key)), text);
+            if (text.empty()) continue;
+            std::wstring nk = NormKey(StrW(key));
+            g_tableNames.emplace(nk, text);
+            if (tname.find("ItemDefinition") != std::string::npos) g_itemNames.emplace(nk, text);
         }
     }
     Log("Tables: %zu texts indexed for locale \"%s\"", g_tableNames.size(), wanted.c_str());
@@ -757,12 +762,30 @@ static std::wstring TableName(const std::wstring& id) {
     if (!g_tablesTried || wanted != g_tableLocale) BuildTableNames(wanted);
     if (g_tableNames.empty()) return L"";
     std::wstring n = NormKey(id);
-    for (const std::wstring& k : {n, n + L"name", n + L"title", L"item" + n, L"itemname" + n, n + L"itemname"}) {
-        auto it = g_tableNames.find(k);
-        if (it != g_tableNames.end()) {
-            if (g_tableHitsLogged++ < 3) Log("Tables: %s -> %s", Narrow(id).c_str(), Narrow(it->second).c_str());
-            return it->second;
+    const std::wstring cands[] = {n, n + L"name", n + L"title", L"item" + n, L"itemname" + n, n + L"itemname"};
+    // 1) exact key in the item definition table
+    for (const std::wstring& k : cands) {
+        auto it = g_itemNames.find(k);
+        if (it != g_itemNames.end()) return it->second;
+    }
+    // 2) fuzzy: an item table key that starts or ends with the ID (shortest wins, no descriptions)
+    const std::wstring* best = nullptr; size_t bestLen = (size_t)-1;
+    if (n.size() >= 4)
+        for (auto& kv : g_itemNames) {
+            const std::wstring& k = kv.first;
+            if (k.size() <= n.size() || k.find(L"description") != std::wstring::npos || k.find(L"desc") == k.size() - 4) continue;
+            bool starts = k.compare(0, n.size(), n) == 0;
+            bool ends = k.compare(k.size() - n.size(), n.size(), n) == 0;
+            if ((starts || ends) && k.size() < bestLen) { best = &kv.second; bestLen = k.size(); }
         }
+    if (best) {
+        if (g_tableHitsLogged++ < 5) Log("Tables (fuzzy): %s -> %s", Narrow(id).c_str(), Narrow(*best).c_str());
+        return *best;
+    }
+    // 3) exact key in any other table
+    for (const std::wstring& k : cands) {
+        auto it = g_tableNames.find(k);
+        if (it != g_tableNames.end()) return it->second;
     }
     return L"";
 }
