@@ -279,7 +279,7 @@ static bool InitApi(std::string& err) {
         return false;
     }
     A.ready = true;
-    auto has = [](Il2CppClass* k, const char* n, std::vector<const char*> p) { return k && FindMethodPrefix(k, n, p) ? "ja" : "NEIN"; };
+    auto has = [](Il2CppClass* k, const char* n, std::vector<const char*> p) { return k && FindMethodPrefix(k, n, p) ? "yes" : "NO"; };
     Log("Methods: AddItem=%s RemoveItem=%s GetAllItemStacks=%s CreateItem=%s ItemInfo(Item,Int32)=%s ItemInfo(Int32,Item)=%s FindObjectsByType=%s",
         has(A.itemCollection, "AddItem", {"ItemInfo"}), has(A.itemCollection, "RemoveItem", {"ItemInfo"}),
         has(A.itemCollection, "GetAllItemStacks", {}), has(A.manager, "CreateItem", {"ItemDefinition"}),
@@ -784,7 +784,7 @@ static void ItemNames(Il2CppObject* item, std::wstring& name, std::wstring& id) 
     Il2CppObject* def = CallByName(item, "get_ItemDefinition");
     id = UnityName(def);
     name = DisplayName(def);
-    if (id.empty()) id = L"(unbekannt)";
+    if (id.empty()) id = L"(unknown)";
 }
 
 // Reads a reference field of an object by name.
