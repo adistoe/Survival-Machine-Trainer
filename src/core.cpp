@@ -684,13 +684,97 @@ static std::wstring Prettify(const std::wstring& id) {
     return out;
 }
 
+// ---------------------------------------------------------------- Translation via string tables
+// No item view with a localization setup exists while playing, so we read Unity Localization's
+// loaded StringTables directly: for the wanted language, every entry is indexed by a normalized
+// key (lowercase letters and digits only) and item IDs are looked up with the same normalization.
+static std::unordered_map<std::wstring, std::wstring> g_tableNames;   // normalized key -> text
+static std::string g_tableLocale;                                      // locale the map was built for
+static bool g_tablesTried = false;
+
+static std::wstring NormKey(const std::wstring& s) {
+    std::wstring o;
+    for (wchar_t c : s) if (iswalnum(c)) o += (wchar_t)towlower(c);
+    return o;
+}
+
+static std::string LocaleCode(Il2CppObject* identBoxed) {
+    if (!identBoxed) return "";
+    const MethodInfo* gc = FindMethod(il2cpp_object_get_class(identBoxed), "get_Code", 0);
+    return gc ? Narrow(StrW((Il2CppString*)Call(gc, il2cpp_object_unbox(identBoxed), {}))) : "";
+}
+
+// Locale code the game currently uses (e.g. "de" or "en").
+static std::string GameLocaleCode() {
+    Il2CppClass* lsc = FindClass("UnityEngine.Localization.Settings", "LocalizationSettings");
+    const MethodInfo* gs = lsc ? FindMethod(lsc, "get_SelectedLocale", 0) : nullptr;
+    bool ok; Il2CppObject* loc = gs ? Call(gs, nullptr, {}, &ok) : nullptr;
+    return loc ? Lower8(LocaleCode(CallByName(loc, "get_Identifier", {}, &ok))) : "";
+}
+
+static void BuildTableNames(const std::string& wanted) {
+    g_tableNames.clear();
+    g_tableLocale = wanted;
+    Il2CppClass* st = FindClass("UnityEngine.Localization.Tables", "StringTable");
+    const MethodInfo* fa = A.resources ? FindMethod(A.resources, "FindObjectsOfTypeAll", 1, {"Type"}) : nullptr;
+    if (!st || !fa) { Log("Tables: StringTable class or FindObjectsOfTypeAll missing"); return; }
+    bool ok;
+    auto tables = ListItems(Call(fa, nullptr, {TypeObject(st)}, &ok));
+    bool logTables = !g_tablesTried;
+    g_tablesTried = true;
+    if (logTables) Log("Tables: %zu string tables loaded, wanted locale \"%s\"", tables.size(), wanted.c_str());
+    for (Il2CppObject* t : tables) {
+        std::string code = Lower8(LocaleCode(CallByName(t, "get_LocaleIdentifier", {}, &ok)));
+        Il2CppObject* shared = CallByName(t, "get_SharedData", {}, &ok);
+        std::string tname = shared ? Narrow(StrW((Il2CppString*)CallByName(shared, "get_TableCollectionName", {}, &ok))) : "?";
+        auto entries = shared ? ListItems(CallByName(shared, "get_Entries", {}, &ok)) : std::vector<Il2CppObject*>{};
+        if (logTables) {
+            std::string sample;
+            for (size_t i = 0; i < entries.size() && i < 4; i++)
+                sample += Narrow(StrW((Il2CppString*)CallByName(entries[i], "get_Key", {}, &ok))) + " | ";
+            Log("  table \"%s\" [%s] %zu entries, e.g. %s", tname.c_str(), code.c_str(), entries.size(), sample.c_str());
+        }
+        if (wanted.empty() || code.rfind(wanted, 0) != 0) continue;
+        const MethodInfo* ge = FindMethodPrefix(il2cpp_object_get_class(t), "GetEntry", {"String"});
+        if (!ge) continue;
+        for (Il2CppObject* e : entries) {
+            Il2CppString* key = (Il2CppString*)CallByName(e, "get_Key", {}, &ok);
+            if (!key) continue;
+            Il2CppObject* te = CallPrefix(ge, t, {key}, &ok);
+            if (!te) continue;
+            Il2CppObject* v = CallByName(te, "get_Value", {}, &ok);
+            if (!v) v = CallByName(te, "get_LocalizedValue", {}, &ok);
+            std::wstring text = StrW((Il2CppString*)v);
+            if (!text.empty()) g_tableNames.emplace(NormKey(StrW(key)), text);
+        }
+    }
+    Log("Tables: %zu texts indexed for locale \"%s\"", g_tableNames.size(), wanted.c_str());
+}
+
+static int g_tableHitsLogged = 0;
+static std::wstring TableName(const std::wstring& id) {
+    std::string wanted = g_lang == 1 ? "de" : g_lang == 2 ? "en" : GameLocaleCode();
+    if (!g_tablesTried || wanted != g_tableLocale) BuildTableNames(wanted);
+    if (g_tableNames.empty()) return L"";
+    std::wstring n = NormKey(id);
+    for (const std::wstring& k : {n, n + L"name", n + L"title", L"item" + n, L"itemname" + n, n + L"itemname"}) {
+        auto it = g_tableNames.find(k);
+        if (it != g_tableNames.end()) {
+            if (g_tableHitsLogged++ < 3) Log("Tables: %s -> %s", Narrow(id).c_str(), Narrow(it->second).c_str());
+            return it->second;
+        }
+    }
+    return L"";
+}
+
 static std::unordered_map<Il2CppObject*, std::wstring> g_nameCache;
 static std::wstring DisplayName(Il2CppObject* def) {
     if (!def) return L"";
     auto it = g_nameCache.find(def);
     if (it != g_nameCache.end()) return it->second;
     std::wstring id = UnityName(def);
-    std::wstring res = Translate(def, id);
+    std::wstring res = TableName(id);
+    if (res.empty()) res = Translate(def, id);
     if (res.empty()) res = Prettify(id);
     g_nameCache[def] = res;
     return res;
@@ -800,9 +884,10 @@ static std::wstring MT_SetLanguage(int lang) {
     g_localeOverride = lang == 1 ? FindLocale("de") : lang == 2 ? FindLocale("en") : nullptr;
     g_nameCache.clear();
     g_defs.clear();
+    g_tableLocale = "\x01";   // force rebuilding the name table
     std::wstring r = MT_LoadInventories();
-    if (lang != 0 && !g_localeOverride) return L"This language was not found in the game. " + r;
-    if (!L.ok) return L"Translations not available (see SMTrainer.log), names are derived from the ID.";
+    if (g_tableNames.empty() && !L.ok)
+        return L"No texts found for this language (it may not be loaded in the game). Names are derived from the ID.";
     return r;
 }
 
