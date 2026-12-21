@@ -1033,6 +1033,41 @@ static std::wstring MT_Repair(Il2CppObject* coll, Il2CppObject* stack) {
     return std::to_wstring(n) + L" Item" + (n == 1 ? L"" : L"s") + L" repariert.";
 }
 
+// ---------------------------------------------------------------- Machine repair
+// Every machine part, wall and weak point is a "Structure" with its own Health component.
+// Structure.Repair(useMaterials=false) is the game's own repair (networked, like the repair tool).
+// World objects of type "Repair" (broken bridges etc. that belong to quests) are skipped.
+static float HealthVal(Il2CppObject* health, const char* getter) {
+    bool ok; Il2CppObject* r = health ? CallByName(health, getter, {}, &ok) : nullptr;
+    return r ? *(float*)il2cpp_object_unbox(r) : -1;
+}
+
+static std::wstring MT_RepairMachine() {
+    g_lastError.clear();
+    Il2CppClass* sc = FindClass("", "Structure");
+    if (!sc) return L"Structure class not found.";
+    int damaged = 0, repaired = 0;
+    for (Il2CppObject* s : FindSceneObjects(sc)) {
+        if (!strcmp(il2cpp_class_get_name(il2cpp_object_get_class(s)), "Repair")) continue;
+        if (!BoolCall(s, "get_IsPieceBuilt")) continue;
+        Il2CppObject* h = CallByName(s, "get_StructureHealth");
+        float cur = HealthVal(h, "get_HealthValue"), mx = HealthVal(h, "get_MaxHealthValue");
+        if (cur < 0 || mx <= 0 || cur >= mx - 0.01f) continue;
+        damaged++;
+        if (const MethodInfo* m = FindMethodPrefix(il2cpp_object_get_class(s), "Repair", {"Boolean"})) {
+            bool useMaterials = false, ok;
+            Call(m, s, {&useMaterials}, &ok);
+        }
+        if (HealthVal(h, "get_HealthValue") < mx - 0.01f)   // fallback: heal the health component directly
+            if (const MethodInfo* hf = FindMethod(il2cpp_object_get_class(h), "HealToFull", 0)) Call(hf, h, {});
+        if (HealthVal(h, "get_HealthValue") >= mx - 0.01f) repaired++;
+    }
+    Log("Machine repair: %d damaged, %d repaired", damaged, repaired);
+    if (damaged == 0) return L"Nothing to repair, the machine is in perfect condition.";
+    return std::to_wstring(repaired) + L" of " + std::to_wstring(damaged) + L" damaged parts repaired." +
+           (repaired < damaged ? L" (see SMTrainer.log)" : L"");
+}
+
 // Returns all collections containing an item of this definition.
 static std::vector<std::pair<Il2CppObject*, int>> g_found;
 static std::wstring MT_Find(Il2CppObject* def) {
@@ -1235,7 +1270,7 @@ static bool RunOnMain(std::function<void()> fn, UINT timeoutMs = 15000) {
 // ---------------------------------------------------------------- UI
 enum {
     ID_COLLS = 100, ID_ITEMS, ID_REFRESH, ID_AMOUNT, ID_SETAMOUNT, ID_DELETE,
-    ID_SEARCH, ID_DEFS, ID_ADDAMOUNT, ID_ADD, ID_STATUS, ID_COLLSEARCH, ID_DIAG, ID_RELOAD, ID_FIND, ID_REPAIR, ID_REPAIRALL, ID_LANG
+    ID_SEARCH, ID_DEFS, ID_ADDAMOUNT, ID_ADD, ID_STATUS, ID_COLLSEARCH, ID_DIAG, ID_RELOAD, ID_FIND, ID_REPAIR, ID_REPAIRALL, ID_LANG, ID_MACHINE
 };
 static HWND g_wnd, hColls, hCollSearch, hItems, hAmount, hSearch, hDefs, hAddAmount, hStatus;
 static std::vector<int> g_defView;    // indices into g_defs shown by the filter
@@ -1462,7 +1497,8 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         MakeCtl(L"BUTTON", L"Add", BS_PUSHBUTTON | WS_TABSTOP, 878, 426, 82, 28, ID_ADD);
         MakeCtl(L"BUTTON", L"Find", BS_PUSHBUTTON | WS_TABSTOP, 964, 426, 56, 28, ID_FIND);
 
-        hStatus = MakeCtl(L"STATIC", L"", SS_LEFT, 302, 474, 718, 36, ID_STATUS);
+        MakeCtl(L"BUTTON", L"Repair machine", BS_PUSHBUTTON | WS_TABSTOP, 10, 506, 140, 28, ID_MACHINE);
+        hStatus = MakeCtl(L"STATIC", L"", SS_LEFT, 302, 474, 718, 60, ID_STATUS);
         PostMessageW(h, WM_COMMAND, ID_REFRESH, 0);
         SetTimer(h, AUTO_TIMER, AUTO_INTERVAL_MS, nullptr);
         return 0;
@@ -1520,6 +1556,12 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (!RunOnMain([&] { res = MT_SetLanguage(lang); }, 60000)) res = L"Game not responding.";
             g_findActive = false;
             FillColls(); FillDefs(); g_stacks.clear(); FillItems();
+            SetStatus(res);
+            return 0;
+        }
+        if (id == ID_MACHINE) {
+            std::wstring res;
+            if (!RunOnMain([&] { res = MT_RepairMachine(); }, 30000)) res = L"Game not responding.";
             SetStatus(res);
             return 0;
         }
@@ -1592,7 +1634,7 @@ static DWORD WINAPI UiThread(LPVOID ready) {
     wc.lpfnWndProc = TrainerProc; wc.hInstance = g_self; wc.lpszClassName = L"SMTrainerWnd";
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW); wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
     RegisterClassW(&wc);
-    RECT r{0, 0, 1030, 515};
+    RECT r{0, 0, 1030, 548};
     AdjustWindowRect(&r, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, FALSE);
     HWND w = CreateWindowExW(0, L"SMTrainerWnd", L"Survival Machine \u2013 Inventory Editor (v0.12.0)",
                              WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
