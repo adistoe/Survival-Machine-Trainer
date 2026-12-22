@@ -17,7 +17,7 @@ static const UiString kUiStrings[] = {
     {L"Diagnostics", L"Diagnose"},
     {L"Reload", L"Neu laden"},
     {L"Items", L"Items"},
-    {L"Names:", L"Namen:"},
+    {L"Language:", L"Sprache:"},
     {L"As in game", L"Wie im Spiel"},
     {L"German", L"Deutsch"},
     {L"English", L"Englisch"},

@@ -2352,7 +2352,7 @@ static HWND MakeTable(Table& t, int id) {
 static void CreateControls() {
     hTitle = Label(L"Survival Machine Trainer", g_fontTitle);
     hSub = Label(L"", nullptr, true); SetWindowTextW(hSub, (std::wstring(L"Survival Machine \u00B7 ") + VERSION).c_str());
-    hNames = MakeCtl(L"STATIC", L"Names:", SS_RIGHT);
+    hNames = MakeCtl(L"STATIC", L"Language:", SS_RIGHT);
     hLang = MakeCtl(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, ID_LANG);
     for (HWND h : {hTitle, hSub, hNames, Button(L"Refresh", ID_REFRESH), Button(L"Diagnostics", ID_DIAG), Button(L"Reload", ID_RELOAD)}) g_onBg.insert(h);
 
