@@ -30,6 +30,7 @@ This is a fan project without any connection to the developer or publisher of th
 | Tools and weapons do not wear out | Their durability stays the same |
 | Jump height, jumps in a row | Multiplies the jump height and allows further jumps in the air |
 | Movement speed | Multiplies the walking and running speed |
+| Glider speed | Multiplies the flying speed of the glider |
 | Damage dealt, damage taken | Multiplies the damage of your weapons and reduces the damage you take |
 | Reload | Reloads firearms faster or instantly |
 | Teleport to the machine | Brings you back to the machine after 5 seconds |
@@ -40,6 +41,7 @@ This is a fan project without any connection to the developer or publisher of th
 | Fuel consumption | Lowers the fuel consumption of the machine and of heaters, down to 0 % |
 | Heater radius | Multiplies the range in which heaters keep you warm |
 | Kill all zombies | Kills all zombies that are currently loaded and credits them to you |
+| Spawn zombies | Lets a chosen number of zombies appear around you, of random or of certain types |
 
 | Window | |
 | --- | --- |
@@ -94,9 +96,11 @@ Your antivirus program may report the trainer, even if nothing is wrong with it 
 
 **Kill all zombies** affects only zombies near you that are loaded. As the kills count as yours, they can also trigger loot, statistics and achievements.
 
+**Spawn zombies:** Tick the types you want, enter a number from 1 to 100 and click "Spawn zombies". Each zombie gets a random type out of the ticked ones, so tick only one for a certain type. They appear 7 to 14 meters around you and are normal enemies of the game. Types that the game has not loaded are left out.
+
 **Item names:** The game loads only the texts of its active language. For other languages, the trainer may show names derived from the ID.
 
-**Multiplayer:** Use the trainer only in single player or in your own sessions with friends who agree, preferably as the host. Your own inventory is changed locally, the storage and the inventories of other players through the network functions of the game. God mode, damage taken, invisibility and the options for the machine, fuel and heaters need you to be the host.
+**Multiplayer:** Use the trainer only in single player or in your own sessions with friends who agree, preferably as the host. Your own inventory is changed locally, the storage and the inventories of other players through the network functions of the game. God mode, damage taken, invisibility and the options for the machine, fuel and heaters need you to be the host, and so does spawning zombies.
 
 ### Something does not work?
 
