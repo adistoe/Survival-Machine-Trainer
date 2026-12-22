@@ -1422,6 +1422,8 @@ struct Table {
     HWND h = nullptr;
     std::vector<int> view;            // entry shown in each row
     std::vector<int> px;              // column widths set by the last layout
+    int sort = -1;                    // sorted column, -1 = usual order
+    bool down = false;
 };
 static Table g_tColls{L"Inventories", {L"Inventory", L"Section", L"Items"}, {0.60, 0.27, 0.12}};
 static Table g_tItems{L"Items", {L"Name", L"ID", L"Amount", L"Durability"}, {0.35, 0.23, 0.17, 0.24}};
@@ -1446,9 +1448,31 @@ static std::wstring CellText(const Table& t, int i, int col) {
            std::to_wstring((int)(s.maxDur + 0.5f)) + L")";
 }
 
+// Sorts the rows by the chosen column. Items without durability always come last.
+static double SortNumber(const Table& t, int i, int col) {
+    if (&t == &g_tColls && col == 2) return g_colls[i].count;
+    if (&t == &g_tItems && col == 2) return g_stacks[i].amount;
+    if (&t == &g_tItems && col == 3) { const StackEntry& s = g_stacks[i]; return s.dur < 0 ? -1 : s.maxDur > 0 ? s.dur / s.maxDur : s.dur; }
+    return 0;
+}
+static void SortView(Table& t) {
+    if (t.sort < 0) return;
+    struct Key { double n; std::wstring s; int i; };
+    std::vector<Key> keys;
+    bool dur = &t == &g_tItems && t.sort == 3, number = dur || (&t != &g_tDefs && t.sort == 2);
+    for (int i : t.view) keys.push_back({SortNumber(t, i, t.sort), number ? L"" : CellText(t, i, t.sort), i});
+    std::stable_sort(keys.begin(), keys.end(), [&](const Key& a, const Key& b) {
+        if (dur && (a.n < 0) != (b.n < 0)) return b.n < 0;
+        if (a.n != b.n) return t.down ? a.n > b.n : a.n < b.n;
+        int c = CompareStringW(LOCALE_USER_DEFAULT, NORM_IGNORECASE | SORT_DIGITSASNUMBERS, a.s.c_str(), -1, b.s.c_str(), -1) - CSTR_EQUAL;
+        return t.down ? c > 0 : c < 0; });
+    for (size_t k = 0; k < keys.size(); k++) t.view[k] = keys[k].i;
+}
+
 static void SetHeaders(Table& t) {
     for (int i = 0; i < (int)t.titles.size(); i++) {
         std::wstring s = T(t.titles[i]);
+        if (i == t.sort) s = (t.down ? L"\u2193 " : L"\u2191 ") + s;
         LVCOLUMNW c{}; c.mask = LVCF_TEXT; c.pszText = (LPWSTR)s.c_str();
         ListView_SetColumn(t.h, i, &c);
     }
@@ -1465,6 +1489,7 @@ static void SelectRow(const Table& t, int row) {
 
 // Shows the entries of t.view. Keeps the scroll position and selects the given entry without reporting it as a click.
 static void ShowRows(Table& t, int entry = -1) {
+    SortView(t);
     bool before = g_programmatic; g_programmatic = true;
     int top = ListView_GetTopIndex(t.h);
     SendMessageW(t.h, WM_SETREDRAW, FALSE, 0);
@@ -1522,6 +1547,19 @@ static void FillDefs() {
     for (size_t i = 0; i < g_defs.size(); i++)
         if (q.empty() || Lower(g_defs[i].name + L"  (" + g_defs[i].id + L")").find(q) != std::wstring::npos) g_tDefs.view.push_back((int)i);
     ShowRows(g_tDefs);
+}
+
+static void SortBy(Table& t, int column) {
+    if (column < 0 || column >= (int)t.titles.size()) return;
+    int entry = SelEntry(t);
+    if (t.sort != column) { t.sort = column; t.down = false; }
+    else if (!t.down) t.down = true;
+    else {
+        t.sort = -1;
+        std::sort(t.view.begin(), t.view.end());
+    }
+    SetHeaders(t);
+    ShowRows(t, entry);
 }
 
 static int ReadInt(HWND edit, bool& ok) {
@@ -2006,6 +2044,7 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         NMHDR* n = (NMHDR*)lp;
         Table* t = n->hwndFrom == hColls ? &g_tColls : n->hwndFrom == hItems ? &g_tItems : n->hwndFrom == hDefs ? &g_tDefs : nullptr;
         if (!t || !n->hwndFrom) break;
+        if (n->code == LVN_COLUMNCLICK) { SortBy(*t, ((NMLISTVIEW*)lp)->iSubItem); return 0; }
         if (n->code == LVN_ITEMCHANGED && !g_programmatic) {
             NMLISTVIEW* v = (NMLISTVIEW*)lp;
             bool is = v->uNewState & LVIS_SELECTED, was = v->uOldState & LVIS_SELECTED;
