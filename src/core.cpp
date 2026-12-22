@@ -1370,10 +1370,12 @@ static std::wstring MT_Diagnose() {
 // All options work at runtime only: nothing is written to the save, and MT_ExtrasOff() puts everything back.
 enum {
     O_GOD, O_INVISIBLE,
+    O_JUMP, O_JUMPS,
     OPTIONS
 };
 static const double kOff[OPTIONS] = {
     0, 0,
+    1, 1,
 };
 struct Extras { double v[OPTIONS]; bool On(int o) const { return v[o] != kOff[o]; } };
 
@@ -1454,6 +1456,36 @@ static Il2CppObject* Player(int part) {
     Il2CppObject* o = g_player.objects.size() == P_COUNT ? g_player.objects[part] : nullptr;
     return o && Alive(o) ? o : nullptr;
 }
+static Il2CppObject* Ability(const char* name) {
+    Il2CppObject* move = Player(P_MOVE);
+    if (!move) return nullptr;
+    for (const char* list : {"get_Abilities", "get_ItemAbilities"})
+        for (Il2CppObject* a : ListItems(CallByName(move, list))) if (a && IsKind(a, name)) return a;
+    LogOnce(std::string("ability not found: ") + name);
+    return nullptr;
+}
+
+// Changed fields with their original value. If the game changes a field in the meantime, its new value becomes the original.
+struct Tweak { double original, set; };
+static std::map<std::pair<Il2CppObject*, std::string>, Tweak> g_tweaks;
+template <class V> static double Original(Il2CppObject* o, const char* field) {
+    V* p = (V*)FieldPtr(o, field);
+    if (!p) { LogOnce(std::string("field not found: ") + field); return 0; }
+    auto it = g_tweaks.find({o, field});
+    return it != g_tweaks.end() && (V)it->second.set == *p ? it->second.original : (double)*p;
+}
+template <class V> static bool Changed(Il2CppObject* o, const char* field) {
+    V* p = (V*)FieldPtr(o, field);
+    auto it = g_tweaks.find({o, field});
+    return p && it != g_tweaks.end() && (V)it->second.set != *p;
+}
+template <class V> static void SetField(Il2CppObject* o, const char* field, double value) {
+    V* p = (V*)FieldPtr(o, field);
+    if (!p) return;
+    double original = Original<V>(o, field);
+    if ((V)value == (V)original) g_tweaks.erase({o, field}); else g_tweaks[{o, field}] = {original, value};
+    if (*p != (V)value) *p = (V)value;
+}
 
 static bool g_godOn, g_invisibleOn;
 static void SetBool(Il2CppObject* o, const char* setter, bool on) {
@@ -1476,6 +1508,24 @@ static void UpdateHealth(const Extras& x) {
     g_invisibleOn = x.On(O_INVISIBLE);
 }
 
+static void UpdateJump(const Extras& x) {
+    Il2CppObject* j = Ability("Jump");
+    if (!j) return;
+    if (Changed<float>(j, "m_AirborneJumpForce") || Changed<int32_t>(j, "m_AirborneJumpFrames"))
+        g_tweaks.erase({j, "m_MaxAirborneJumpCount"});         // jump boots were put on: their number of jumps counts as the original
+    double k = std::sqrt(x.v[O_JUMP]);                        // the height grows with the square of the force
+    double force = Original<float>(j, "m_Force"), count = Original<int32_t>(j, "m_MaxAirborneJumpCount");
+    bool boots = count != 0;                                   // the game itself already allows another jump
+    double airForce = boots ? Original<float>(j, "m_AirborneJumpForce") : force;
+    double airFrames = Original<int32_t>(j, boots ? "m_AirborneJumpFrames" : "m_Frames");
+    bool more = x.v[O_JUMPS] > 1;
+    if (!boots && !more) { airForce = Original<float>(j, "m_AirborneJumpForce"); airFrames = Original<int32_t>(j, "m_AirborneJumpFrames"); }
+    SetField<float>(j, "m_Force", force * k);
+    SetField<float>(j, "m_AirborneJumpForce", airForce * k);
+    SetField<int32_t>(j, "m_AirborneJumpFrames", airFrames);
+    SetField<int32_t>(j, "m_MaxAirborneJumpCount", count < 0 ? count : std::max(count, x.v[O_JUMPS] - 1));
+}
+
 static void MT_Extras(const Extras& x) {
     std::string err;
     if (!InitApi(err)) return;
@@ -1483,6 +1533,7 @@ static void MT_Extras(const Extras& x) {
     bool slow = GetTickCount() - slowAt >= 1000;
     if (slow) slowAt = GetTickCount();
     UpdateHealth(x);
+    if (slow) UpdateJump(x);
     (void)slow;
 }
 
@@ -1492,6 +1543,8 @@ static void MT_ExtrasOff() {
     if (!InitApi(err)) return;
     Extras x; for (int i = 0; i < OPTIONS; i++) x.v[i] = kOff[i];
     UpdateHealth(x);
+    if (!g_tweaks.empty()) UpdateJump(x);
+    g_tweaks.clear();
     g_player.Clear();
 }
 
@@ -1814,6 +1867,8 @@ struct Option {
 static Option g_options[] = {
     {O_GOD, SEC_PLAYER, L"GodMode", L"God mode", true},
     {O_INVISIBLE, SEC_PLAYER, L"Invisible", L"Invisible to enemies", true},
+    {O_JUMP, SEC_PLAYER, L"JumpHeight", L"Jump height \u00D7", false, 1, 20, L""},
+    {O_JUMPS, SEC_PLAYER, L"Jumps", L"Jumps in a row", false, 1, 99, L""},
 };
 static Extras g_extras;               // values in use
 static bool g_extrasRun;              // an option is or was active, so the game needs an update
@@ -1825,7 +1880,8 @@ static double OptionValue(const Option& o) {
     for (wchar_t* c = t; *c; c++) if (*c == L',') *c = L'.';
     wchar_t* end = nullptr; double v = wcstod(t, &end);
     if (end == t) return kOff[o.id];
-    return std::min(std::max(v, o.min), o.max);
+    v = std::min(std::max(v, o.min), o.max);
+    return o.id == O_JUMPS ? std::floor(v) : v;
 }
 static std::wstring NumberText(double v) { wchar_t t[32]; swprintf(t, 32, L"%g", std::round(v * 100) / 100); return t; }
 static void ShowOption(const Option& o, double v) {

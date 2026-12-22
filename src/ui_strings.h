@@ -47,6 +47,8 @@ static const UiString kUiStrings[] = {
     {L" active", L" aktiv"},
     {L"God mode", L"Gott-Modus"},
     {L"Invisible to enemies", L"Unsichtbar f\u00FCr Gegner"},
+    {L"Jump height \u00D7", L"Sprungh\u00F6he \u00D7"},
+    {L"Jumps in a row", L"Spr\u00FCnge am St\u00FCck"},
     // inventory roles
     {L"Your inventory", L"Dein Inventar"},
     {L"Other player's inventory", L"Inventar Mitspieler"},
