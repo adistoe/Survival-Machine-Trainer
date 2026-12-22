@@ -1557,7 +1557,7 @@ static void AutoRefresh() {
 // Controls with a translatable caption (English source text) for switching the UI language.
 static std::vector<std::pair<HWND, const wchar_t*>> g_captions;
 static bool g_appliedDe = false;
-static const wchar_t* kTitle = L"Survival Machine \u2013 Inventory Editor (v0.13.0)";
+static const wchar_t* kTitle = L"Survival Machine \u2013 Inventory Editor (v0.14.0)";
 
 static HWND MakeCtl(const wchar_t* cls, const wchar_t* text, DWORD style, int x, int y, int w, int h, int id, DWORD ex = 0) {
     HWND c = CreateWindowExW(ex, cls, T(text), WS_CHILD | WS_VISIBLE | style, x, y, w, h, g_wnd, (HMENU)(INT_PTR)id, g_self, nullptr);
@@ -1791,7 +1791,7 @@ extern "C" __declspec(dllexport) bool CoreStart(LoaderApi* api) {
     if (!api || api->version != SMTRAINER_LOADER_API_VERSION) return false;
     g_api = api;
     swprintf(g_logPath, MAX_PATH, L"%lsSMTrainer.log", api->dir);
-    Log("Editor v0.13.0 started");
+    Log("Editor v0.14.0 started");
     HMODULE ga = GetModuleHandleW(L"GameAssembly.dll");
     char missing[1024];
     if (!ga || !il2cpp_load_api(ga, missing, sizeof(missing))) {

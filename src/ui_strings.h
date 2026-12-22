@@ -6,7 +6,7 @@ struct UiString { const wchar_t* en; const wchar_t* de; };
 
 static const UiString kUiStrings[] = {
     // window, labels, buttons, columns
-    {L"Survival Machine \u2013 Inventory Editor (v0.13.0)", L"Survival Machine \u2013 Inventar-Editor (v0.13.0)"},
+    {L"Survival Machine \u2013 Inventory Editor (v0.14.0)", L"Survival Machine \u2013 Inventar-Editor (v0.14.0)"},
     {L"Inventories and storage (search):", L"Inventare und Lager (suchen):"},
     {L"Refresh", L"Aktualisieren"},
     {L"Diagnostics", L"Diagnose"},
