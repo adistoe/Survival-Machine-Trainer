@@ -1376,6 +1376,7 @@ enum {
     O_DEAL, O_TAKE,
     O_RELOAD,
     O_MACHINE,
+    O_FUEL, O_HEAT,
     OPTIONS
 };
 static const double kOff[OPTIONS] = {
@@ -1386,6 +1387,7 @@ static const double kOff[OPTIONS] = {
     1, 100,
     1,
     0,
+    100, 1,
 };
 struct Extras { double v[OPTIONS]; bool On(int o) const { return v[o] != kOff[o]; } };
 
@@ -1611,6 +1613,28 @@ static void UpdateMachine(bool on) {
     if (!on) { g_protected.clear(); g_structures.Clear(); }
 }
 
+// Gives back a share of the fuel energy used since the last update. The consumption itself stays unchanged,
+// because the game divides by it and would stop the engine at zero.
+static Held g_engine, g_burners, g_heaters;
+static std::map<Il2CppObject*, float> g_energy;
+static void UpdateFuel(double share) {
+    std::map<Il2CppObject*, float> now;
+    auto update = [&](Il2CppObject* o) {
+        float* e = (float*)FieldPtr(o, "_energyTaken");
+        if (!e) { LogOnce("fuel field not found"); return; }
+        auto last = g_energy.find(o);
+        if (last != g_energy.end() && *e < last->second) *e += (float)((last->second - *e) * (1 - share));
+        now[o] = *e;
+    };
+    for (Il2CppObject* o : HeldObjects(g_engine, "FuelSystem", 2000)) update(o);
+    for (Il2CppObject* o : HeldObjects(g_burners, "FuelUser", 2000)) update(o);
+    g_energy.swap(now);
+}
+static void UpdateHeaters(double times) {
+    for (Il2CppObject* h : HeldObjects(g_heaters, "Heater", 2000))
+        SetField<float>(h, "range", (Original<float>(h, "range") + 3) * times - 3);   // the game adds 3 m itself
+}
+
 static void MT_Extras(const Extras& x) {
     std::string err;
     if (!InitApi(err)) return;
@@ -1622,6 +1646,8 @@ static void MT_Extras(const Extras& x) {
     if (slow) UpdateModifiers(x);
     if (x.On(O_INSTANT) || x.On(O_RELOAD)) UpdateReload(x);
     if (slow && (x.On(O_MACHINE) || !g_protected.empty())) UpdateMachine(x.On(O_MACHINE));
+    if (x.On(O_FUEL)) UpdateFuel(x.v[O_FUEL] / 100); else g_energy.clear();
+    if (slow && (x.On(O_HEAT) || g_heaters.at)) UpdateHeaters(x.v[O_HEAT]);
     (void)slow;
 }
 
@@ -1634,6 +1660,8 @@ static void MT_ExtrasOff() {
     if (!g_tweaks.empty()) UpdateJump(x);
     if (!g_modifiers.empty()) UpdateModifiers(x);
     if (!g_protected.empty()) UpdateMachine(false);
+    if (g_heaters.at) UpdateHeaters(1);
+    g_energy.clear(); g_engine.Clear(); g_burners.Clear(); g_heaters.Clear();
     g_tweaks.clear();
     g_player.Clear();
 }
@@ -1965,6 +1993,8 @@ static Option g_options[] = {
     {O_TAKE, SEC_PLAYER, L"DamageTaken", L"Damage taken", false, 0, 100, L"%"},
     {O_RELOAD, SEC_PLAYER, L"ReloadSpeed", L"Reload speed \u00D7", false, 1, 20, L""},
     {O_MACHINE, SEC_WORLD, L"ProtectMachine", L"Machine takes no damage", true},
+    {O_FUEL, SEC_WORLD, L"FuelConsumption", L"Fuel consumption", false, 0, 100, L"%"},
+    {O_HEAT, SEC_WORLD, L"HeaterRadius", L"Heater radius \u00D7", false, 1, 50, L""},
 };
 static Extras g_extras;               // values in use
 static bool g_extrasRun;              // an option is or was active, so the game needs an update
