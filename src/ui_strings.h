@@ -57,6 +57,11 @@ static const UiString kUiStrings[] = {
     {L"Machine takes no damage", L"Maschine nimmt keinen Schaden"},
     {L"Fuel consumption", L"Treibstoffverbrauch"},
     {L"Heater radius \u00D7", L"Heizradius \u00D7"},
+    {L"Teleport to the machine", L"Zur Maschine teleportieren"},
+    {L"Works like \u201CUnstuck\u201D in the menu of the game, after 5 seconds.", L"Wie \u201EUnstuck\u201C im Spielmen\u00FC, nach 5 Sekunden."},
+    {L"Player not found. Load a save first.", L"Spieler nicht gefunden. Lade zuerst einen Spielstand."},
+    {L"Teleporting to the machine in 5 seconds \u2026", L"Teleport zur Maschine in 5 Sekunden \u2026"},
+    {L"The teleport did not work (see SMTrainer.log).", L"Der Teleport hat nicht funktioniert (siehe SMTrainer.log)."},
     // inventory roles
     {L"Your inventory", L"Dein Inventar"},
     {L"Other player's inventory", L"Inventar Mitspieler"},

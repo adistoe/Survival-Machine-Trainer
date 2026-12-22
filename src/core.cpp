@@ -1666,6 +1666,15 @@ static void MT_ExtrasOff() {
     g_player.Clear();
 }
 
+// The "unstuck" teleport of the game: it takes the player to the machine after a countdown of 5 seconds.
+static std::wstring MT_Teleport() {
+    Il2CppObject* a = Ability("ToFarAbility");
+    if (!a) return T(L"Player not found. Load a save first.");
+    bool notify = false, ok = false;
+    Call(FindMethodPrefix(il2cpp_object_get_class(a), "ForceTeleportation", {"Boolean"}), a, {&notify}, &ok);
+    return ok ? T(L"Teleporting to the machine in 5 seconds \u2026") : T(L"The teleport did not work (see SMTrainer.log).");
+}
+
 // ---------------------------------------------------------------- Main-thread dispatch
 // The loader (SMTrainerLoader.dll) hooks the game window and runs our functions
 // on the game's main thread.
@@ -1680,12 +1689,12 @@ static bool RunOnMain(std::function<void()> fn, UINT timeoutMs = 15000) {
 // ---------------------------------------------------------------- UI
 enum {
     ID_COLLS = 100, ID_ITEMS, ID_REFRESH, ID_AMOUNT, ID_SETAMOUNT, ID_DELETE,
-    ID_SEARCH, ID_DEFS, ID_ADDAMOUNT, ID_ADD, ID_COLLSEARCH, ID_DIAG, ID_RELOAD, ID_FIND, ID_REPAIR, ID_REPAIRALL, ID_LANG, ID_MACHINE, ID_KILLALL,
+    ID_SEARCH, ID_DEFS, ID_ADDAMOUNT, ID_ADD, ID_COLLSEARCH, ID_DIAG, ID_RELOAD, ID_FIND, ID_REPAIR, ID_REPAIRALL, ID_LANG, ID_MACHINE, ID_KILLALL, ID_TELEPORT,
     ID_SECTION, ID_OPTION = ID_SECTION + 10
 };
 static const UINT WM_TRAINER_STOP = WM_APP + 0x3B0, WM_CHECK_SELECTION = WM_APP + 0x3B1;
 static HWND g_wnd, g_content, g_bar, hColls, hCollSearch, hItems, hAmount, hSearch, hDefs, hAddAmount, hStatus, hLang, hSection[2];
-static HWND hTitle, hSub, hNames, hCollsTitle, hItemsTitle, hItemsOf, hDefsTitle, hAmountLabel, hAddLabel, hMachineHead, hMachineHint, hZombieHead, hZombieHint;
+static HWND hTitle, hSub, hNames, hCollsTitle, hItemsTitle, hItemsOf, hDefsTitle, hAmountLabel, hAddLabel, hMachineHead, hMachineHint, hZombieHead, hZombieHint, hTeleport;
 static bool g_findActive = false;     // inventory table restricted to the locations of an item
 static bool g_busy = false;           // a user action (or its message box) is in progress
 static bool g_programmatic = false;   // a table is being refilled by code, ignore selection events
@@ -2083,6 +2092,7 @@ static int Arrange(int cw, int tableH, bool apply) {
     HWND parts[SECTIONS][6] = {
         {},
         {hMachineHead, hMachineHint, GetDlgItem(g_content, ID_MACHINE), hZombieHead, hZombieHint, GetDlgItem(g_content, ID_KILLALL)}};
+    HWND tele[] = {hTeleport, GetDlgItem(g_content, ID_TELEPORT)};
     for (int k = 0; k < SECTIONS; k++) {
         const int head = S(48), x0 = M + P, w = iw - 2 * P;
         Card c{{M, y, cw - M, y + head}, head, 0, 0};
@@ -2109,10 +2119,12 @@ static int Arrange(int cw, int tableH, bool apply) {
                 }
                 if (i) b += (i + n - 1) / n * S(check ? 28 : 34) + S(6);
             }
+            if (k == SEC_PLAYER) { Put(tele[1], x0, b + S(2), S(240), S(36)); Put(tele[0], x0 + S(254), b + S(11), w - S(254), S(20)); b += S(44); }
             c.r.bottom = b + S(8);
         } else {
             for (HWND h : parts[k]) if (h) Hide(h);
             for (auto& o : g_options) if (o.section == k) for (HWND h : {o.h, o.hLabel, o.hUnit}) if (h) Hide(h);
+            if (k == SEC_PLAYER) for (HWND h : tele) Hide(h);
         }
         cards.push_back(c); y = c.r.bottom + S(12);
     }
@@ -2260,7 +2272,7 @@ static void DrawButton(DRAWITEMSTRUCT* d) {
         t.right -= S(20); SelectObject(dc, g_font); SetTextColor(dc, C_MUTED);
         DrawTextW(dc, SectionSummary(k).c_str(), -1, &t, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     } else {
-        bool on = id == ID_SETAMOUNT || id == ID_ADD || id == ID_MACHINE || id == ID_KILLALL;
+        bool on = id == ID_SETAMOUNT || id == ID_ADD || id == ID_TELEPORT || id == ID_MACHINE || id == ID_KILLALL;
         COLORREF fill = on ? (down ? C_ACCENT_DOWN : hot ? C_ACCENT_HOT : C_ACCENT) : (down ? C_DOWN : hot ? C_HOT : C_CARD);
         HPEN pen = CreatePen(PS_SOLID, 1, on ? fill : hot ? RGB(140, 170, 205) : RGB(200, 205, 212)); HBRUSH br = CreateSolidBrush(fill);
         HGDIOBJ op = SelectObject(dc, pen), ob = SelectObject(dc, br);
@@ -2337,6 +2349,8 @@ static void CreateControls() {
     hZombieHead = Label(L"Zombies", g_fontBold); hZombieHint = Label(L"Kills all zombies nearby and credits them to you.", nullptr, true);
     Button(L"Kill all zombies", ID_KILLALL);
     hStatus = MakeCtl(L"STATIC", L"", SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS, 0, nullptr, 0, g_bar);
+    Button(L"Teleport to the machine", ID_TELEPORT);
+    hTeleport = Label(L"Works like \u201CUnstuck\u201D in the menu of the game, after 5 seconds.", nullptr, true);
     for (auto& o : g_options) {
         int id = ID_OPTION + o.id;
         if (o.check) o.h = MakeCtl(L"BUTTON", o.label, BS_AUTOCHECKBOX | WS_TABSTOP, id);
@@ -2527,6 +2541,11 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case ID_ADD: AddItem(); break;
         case ID_FIND: FindItem(); break;
         case ID_LANG: if (code == CBN_SELCHANGE) ChooseNames(); break;
+        case ID_TELEPORT: {
+            std::wstring res;
+            SetStatus(RunOnMain([&] { res = MT_Teleport(); }) ? res : T(L"Game not responding."));
+            break;
+        }
         case ID_MACHINE: case ID_KILLALL: {
             std::wstring res;
             bool ok = LOWORD(wp) == ID_MACHINE ? RunOnMain([&] { res = MT_RepairMachine(); }, 30000)
