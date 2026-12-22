@@ -35,6 +35,44 @@ This is a fan project without any connection to the developer or publisher of th
 | Reload | Loads a new version of the trainer without restarting the game |
 | Diagnostics | Writes a report about the relevant game classes, changes nothing in the game |
 
+## Installation
+
+1. Put `SMTrainer.exe`, `SMTrainerLoader.dll` and `SMTrainerCore.dll` in the same folder. It does not have to be the game folder.
+2. Start Survival Machine and load a save.
+3. Start `SMTrainer.exe`. The trainer window appears.
+
+If the game runs in exclusive fullscreen, switch it to borderless window or use Alt+Tab to see the trainer.
+
+**Update without restarting the game:** Replace `SMTrainerCore.dll` with the new version, then click "Reload" or start `SMTrainer.exe` again. Restart the game only if `SMTrainerLoader.dll` or `SMTrainer.exe` have changed too.
+
+**Closing the window** only hides it. Start `SMTrainer.exe` again to show it. The trainer is gone once the game is closed.
+
+## Manual
+
+**Back up your save** before you use the trainer. Saves are usually located in `%USERPROFILE%\AppData\LocalLow\<Studio>\SurvivalMachine`. Changes become permanent the next time the game saves.
+
+**Change items:** Select an inventory on the left and an item in the middle, then use "Set amount" or "Delete".
+
+**Add items:** Select an inventory on the left, search for an item on the right, enter an amount and click "Add".
+
+**Find items:** Select an item on the right and click "Find". The list on the left then shows only the inventories that contain it. "Refresh" clears the filter.
+
+**Equipped items** (marked with "E" in the game) are in "Equippable Slots" and "GearCollection". Do not change their amounts there. Add items to "Default" and equip them in the game. Repairing them is fine.
+
+**Repair machine** does not repair objects that belong to a repair quest.
+
+**Kill all zombies** affects only zombies near you that are loaded. As the kills count as yours, they can also trigger loot, statistics and achievements.
+
+**Item names:** The game loads only the texts of its active language. For other languages, the trainer may show names derived from the ID.
+
+**Multiplayer:** Use the trainer only in single player or in your own sessions with friends who agree, preferably as the host. Your own inventory is changed locally, the storage and the inventories of other players through the network functions of the game.
+
+### Something does not work?
+
+- Load a save first, then click "Refresh".
+- Restart the game and the trainer.
+- The trainer writes `SMTrainer.log` to its folder. "Diagnostics" also creates `SMTrainer-Diagnostics.txt` there. Attach both files to an issue. They can contain player names, so check them first.
+
 ## Build
 
 Needs [MinGW-w64](https://www.mingw-w64.org/).
