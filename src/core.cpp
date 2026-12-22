@@ -1483,6 +1483,7 @@ static void SetHeaders(Table& t) {
         LVCOLUMNW c{}; c.mask = LVCF_TEXT; c.pszText = (LPWSTR)s.c_str();
         ListView_SetColumn(t.h, i, &c);
     }
+    RedrawWindow(t.h, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
 }
 
 static int SelRow(const Table& t) { return ListView_GetNextItem(t.h, -1, LVNI_SELECTED); }
@@ -1910,7 +1911,7 @@ static HWND MakeTable(Table& t, int id) {
     if (t.sort >= (int)t.titles.size()) t.sort = -1;
     for (int i = 0; i < (int)t.titles.size(); i++) {
         t.share[i] = std::min(std::max(IniInt(key + L"Column" + std::to_wstring(i), (int)(t.share[i] * 1000)), 20), 3000) / 1000.0;
-        LVCOLUMNW c{}; c.mask = LVCF_WIDTH; c.cx = 50;
+        LVCOLUMNW c{}; c.mask = LVCF_WIDTH | LVCF_TEXT; c.cx = 50; c.pszText = (LPWSTR)L" ";   // Windows never shows the title of a column created without text
         ListView_InsertColumn(t.h, i, &c);
     }
     return t.h;
