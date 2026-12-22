@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 #include <set>
+#include <map>
+#include <cmath>
 #include <functional>
 #include <algorithm>
 #include <unordered_map>
@@ -1364,6 +1366,135 @@ static std::wstring MT_Diagnose() {
     return T(L"Diagnostics saved: SMTrainer-Diagnostics.txt (next to SMTrainerCore.dll).");
 }
 
+// ---------------------------------------------------------------- Player and world options
+// All options work at runtime only: nothing is written to the save, and MT_ExtrasOff() puts everything back.
+enum {
+    O_GOD, O_INVISIBLE,
+    OPTIONS
+};
+static const double kOff[OPTIONS] = {
+    0, 0,
+};
+struct Extras { double v[OPTIONS]; bool On(int o) const { return v[o] != kOff[o]; } };
+
+static void* FieldPtr(Il2CppObject* obj, const char* name) {
+    for (Il2CppClass* k = obj ? il2cpp_object_get_class(obj) : nullptr; k; k = il2cpp_class_get_parent(k))
+        if (void* f = il2cpp_class_get_field_from_name(k, name)) return (uint8_t*)obj + il2cpp_field_get_offset(f);
+    return nullptr;
+}
+static bool IsKind(Il2CppObject* obj, const char* name) {
+    for (Il2CppClass* k = obj ? il2cpp_object_get_class(obj) : nullptr; k; k = il2cpp_class_get_parent(k))
+        if (!strcmp(il2cpp_class_get_name(k), name)) return true;
+    return false;
+}
+static void LogOnce(const std::string& s) {
+    static std::set<std::string> done;
+    if (done.insert(s).second) Log("Options: %s", s.c_str());
+}
+
+// Game objects kept between two updates. A handle stops the garbage collector from reusing their memory,
+// and m_CachedPtr becomes null as soon as Unity destroys the object.
+static uintptr_t (*pHandleNew)(Il2CppObject*, bool);
+static void (*pHandleFree)(uintptr_t);
+struct Held {
+    std::vector<Il2CppObject*> objects; std::vector<uintptr_t> handles; DWORD at = 0;
+    void Clear() { if (pHandleFree) for (uintptr_t h : handles) pHandleFree(h); handles.clear(); objects.clear(); at = 0; }
+    void Set(const std::vector<Il2CppObject*>& list) {
+        std::vector<uintptr_t> fresh;
+        if (pHandleNew) for (Il2CppObject* o : list) if (o) fresh.push_back(pHandleNew(o, false));
+        Clear(); handles = fresh; objects = list; at = GetTickCount() | 1;
+    }
+    bool Old(DWORD ms) const { return !at || !pHandleNew || GetTickCount() - at >= ms; }
+};
+static bool Alive(Il2CppObject* o) { void** p = (void**)FieldPtr(o, "m_CachedPtr"); return p && *p; }
+static std::vector<Il2CppObject*> HeldObjects(Held& held, const char* className, DWORD ms) {
+    if (held.Old(ms)) {
+        Il2CppClass* k = FindClass("", className);
+        if (!k) { LogOnce(std::string("class not found: ") + className); return {}; }
+        held.Set(FindSceneObjects(k));
+    }
+    std::vector<Il2CppObject*> r;
+    for (Il2CppObject* o : held.objects) if (Alive(o)) r.push_back(o);
+    return r;
+}
+
+// Components of the local player
+enum { P_SAVE, P_HEALTH, P_MOVE, P_SCALING, P_SKIN, P_COUNT };
+static Held g_player;
+static Il2CppObject* Component(Il2CppObject* go, const char* ns, const char* className) {
+    Il2CppClass* k = FindClass(ns, className);
+    if (!go || !k || !A.gameObject) return nullptr;
+    for (const char* get : {"GetComponent", "GetComponentInChildren", "GetComponentInParent"}) {
+        const MethodInfo* m = FindMethodPrefix(A.gameObject, get, {"Type"});
+        if (!m || il2cpp_method_get_param_count(m) != 1) continue;
+        bool ok; Il2CppObject* c = Call(m, go, {TypeObject(k)}, &ok);
+        if (ok && c && Alive(c)) return c;
+    }
+    LogOnce(std::string("component not found on the player: ") + className);
+    return nullptr;
+}
+static Il2CppObject* Player(int part) {
+    bool lost = g_player.objects.size() != P_COUNT || !Alive(g_player.objects[P_SAVE]);
+    static DWORD searched;
+    if (lost ? GetTickCount() - searched > 500 : g_player.Old(5000)) {
+        searched = GetTickCount();
+        std::vector<Il2CppObject*> parts(P_COUNT, nullptr);
+        if (Il2CppClass* k = FindClass("", "SavePlayerData"))
+            for (Il2CppObject* p : FindSceneObjects(k)) if (BoolCall(p, "get_HasInputAuthority")) { parts[P_SAVE] = p; break; }
+        if (Il2CppObject* p = parts[P_SAVE]) {
+            Il2CppObject* go = CallByName(p, "get_gameObject");
+            parts[P_HEALTH] = FieldObj(p, "playerHealth");
+            if (!parts[P_HEALTH]) parts[P_HEALTH] = Component(go, "", "CharacterHealth");
+            parts[P_MOVE] = Component(go, "Opsive", "UltimateCharacterLocomotion");
+            parts[P_SCALING] = Component(go, "", "LocalCombatScaling");
+            parts[P_SKIN] = Component(go, "", "SkinManager");
+            g_player.Set(parts);
+        } else g_player.Clear();
+    }
+    Il2CppObject* o = g_player.objects.size() == P_COUNT ? g_player.objects[part] : nullptr;
+    return o && Alive(o) ? o : nullptr;
+}
+
+static bool g_godOn, g_invisibleOn;
+static void SetBool(Il2CppObject* o, const char* setter, bool on) {
+    if (const MethodInfo* m = FindMethod(il2cpp_object_get_class(o), setter, 1)) Call(m, o, {&on}); else LogOnce(std::string("method not found: ") + setter);
+}
+static void UpdateHealth(const Extras& x) {
+    Il2CppObject* h = Player(P_HEALTH);
+    if (!h) return;
+    if (x.On(O_GOD)) {
+        if (!BoolCall(h, "get_Invincible")) SetBool(h, "set_Invincible", true);
+        g_godOn = true;
+        float cur = HealthVal(h, "get_HealthValue"), mx = HealthVal(h, "get_MaxHealthValue");
+        if (cur > 0 && mx > 0 && cur < mx * 0.99f) CallByName(h, "HealToFull");   // hunger and similar effects
+    } else if (g_godOn) { SetBool(h, "set_Invincible", false); g_godOn = false; }
+
+    if (x.On(O_INVISIBLE) ? !BoolCall(h, "get_Invisible") : g_invisibleOn) {
+        SetBool(h, "set_Invisible", x.On(O_INVISIBLE));                            // enemies ignore the player
+        if (Il2CppObject* s = Player(P_SKIN)) SetBool(s, "SetInvisible", x.On(O_INVISIBLE));   // look of the potion
+    }
+    g_invisibleOn = x.On(O_INVISIBLE);
+}
+
+static void MT_Extras(const Extras& x) {
+    std::string err;
+    if (!InitApi(err)) return;
+    static DWORD slowAt;
+    bool slow = GetTickCount() - slowAt >= 1000;
+    if (slow) slowAt = GetTickCount();
+    UpdateHealth(x);
+    (void)slow;
+}
+
+// Puts everything back to the values of the game.
+static void MT_ExtrasOff() {
+    std::string err;
+    if (!InitApi(err)) return;
+    Extras x; for (int i = 0; i < OPTIONS; i++) x.v[i] = kOff[i];
+    UpdateHealth(x);
+    g_player.Clear();
+}
+
 // ---------------------------------------------------------------- Main-thread dispatch
 // The loader (SMTrainerLoader.dll) hooks the game window and runs our functions
 // on the game's main thread.
@@ -1378,10 +1509,11 @@ static bool RunOnMain(std::function<void()> fn, UINT timeoutMs = 15000) {
 // ---------------------------------------------------------------- UI
 enum {
     ID_COLLS = 100, ID_ITEMS, ID_REFRESH, ID_AMOUNT, ID_SETAMOUNT, ID_DELETE,
-    ID_SEARCH, ID_DEFS, ID_ADDAMOUNT, ID_ADD, ID_COLLSEARCH, ID_DIAG, ID_RELOAD, ID_FIND, ID_REPAIR, ID_REPAIRALL, ID_LANG, ID_MACHINE, ID_KILLALL, ID_SECTION
+    ID_SEARCH, ID_DEFS, ID_ADDAMOUNT, ID_ADD, ID_COLLSEARCH, ID_DIAG, ID_RELOAD, ID_FIND, ID_REPAIR, ID_REPAIRALL, ID_LANG, ID_MACHINE, ID_KILLALL,
+    ID_SECTION, ID_OPTION = ID_SECTION + 10
 };
 static const UINT WM_TRAINER_STOP = WM_APP + 0x3B0, WM_CHECK_SELECTION = WM_APP + 0x3B1;
-static HWND g_wnd, g_content, g_bar, hColls, hCollSearch, hItems, hAmount, hSearch, hDefs, hAddAmount, hStatus, hLang, hSection;
+static HWND g_wnd, g_content, g_bar, hColls, hCollSearch, hItems, hAmount, hSearch, hDefs, hAddAmount, hStatus, hLang, hSection[2];
 static HWND hTitle, hSub, hNames, hCollsTitle, hItemsTitle, hItemsOf, hDefsTitle, hAmountLabel, hAddLabel, hMachineHead, hMachineHint, hZombieHead, hZombieHint;
 static bool g_findActive = false;     // inventory table restricted to the locations of an item
 static bool g_busy = false;           // a user action (or its message box) is in progress
@@ -1397,9 +1529,9 @@ static const COLORREF C_BG = RGB(243, 244, 246), C_CARD = RGB(255, 255, 255), C_
 static HBRUSH g_bgBrush, g_cardBrush;
 static HFONT g_font, g_fontBold, g_fontSec, g_fontTitle;
 static std::set<HWND> g_onBg, g_muted;    // controls on the window background / texts in grey
-static bool g_open = true;                // the section below the tables is unfolded
+static bool g_open[2] = {true, true};     // which sections below the tables are unfolded
 static int g_scroll, g_contentH;
-struct Card { RECT r; int head; int line; };   // white area; head: height of its title row; line: x of a divider or 0
+struct Card { RECT r; int head, line, lineEnd; };   // white area; head: height of its title row; line: x of a divider or 0, down to lineEnd
 static std::vector<Card> g_cards;
 static BOOL(WINAPI* pSetWindowSubclass)(HWND, SUBCLASSPROC, UINT_PTR, DWORD_PTR);
 static BOOL(WINAPI* pRemoveWindowSubclass)(HWND, SUBCLASSPROC, UINT_PTR);
@@ -1624,7 +1756,7 @@ static void Refresh() {
 // ---------------------------------------------------------------- Auto refresh
 // A timer reloads the item table every 2 s and the inventory table every 6 s.
 // Selection and scroll position are kept; nothing is redrawn if nothing changed.
-static const UINT_PTR AUTO_TIMER = 1, START_TIMER = 2;
+static const UINT_PTR AUTO_TIMER = 1, START_TIMER = 2, EXTRAS_TIMER = 3;
 static const UINT AUTO_INTERVAL_MS = 2000;
 static int g_autoTick = 0;
 
@@ -1668,6 +1800,50 @@ static void AutoRefresh() {
     g_busy = false;
 }
 
+// ---------------------------------------------------------------- Options
+enum { SEC_PLAYER, SEC_WORLD, SECTIONS };
+struct Option {
+    int id, section;
+    const wchar_t* key;               // name in the settings
+    const wchar_t* label;
+    bool check;                       // check box, otherwise a number
+    double min, max;
+    const wchar_t* unit;
+    HWND h, hLabel, hUnit;
+};
+static Option g_options[] = {
+    {O_GOD, SEC_PLAYER, L"GodMode", L"God mode", true},
+    {O_INVISIBLE, SEC_PLAYER, L"Invisible", L"Invisible to enemies", true},
+};
+static Extras g_extras;               // values in use
+static bool g_extrasRun;              // an option is or was active, so the game needs an update
+static bool g_filling;                // a field is being set by code
+
+static double OptionValue(const Option& o) {
+    if (o.check) return SendMessageW(o.h, BM_GETCHECK, 0, 0) == BST_CHECKED;
+    wchar_t t[16]; GetWindowTextW(o.h, t, 16);
+    for (wchar_t* c = t; *c; c++) if (*c == L',') *c = L'.';
+    wchar_t* end = nullptr; double v = wcstod(t, &end);
+    if (end == t) return kOff[o.id];
+    return std::min(std::max(v, o.min), o.max);
+}
+static std::wstring NumberText(double v) { wchar_t t[32]; swprintf(t, 32, L"%g", std::round(v * 100) / 100); return t; }
+static void ShowOption(const Option& o, double v) {
+    g_filling = true;
+    if (o.check) SendMessageW(o.h, BM_SETCHECK, v != 0 ? BST_CHECKED : BST_UNCHECKED, 0); else SetWindowTextW(o.h, NumberText(v).c_str());
+    g_filling = false;
+}
+static void ReadOptions() {
+    for (auto& o : g_options) { g_extras.v[o.id] = OptionValue(o); if (g_extras.On(o.id)) g_extrasRun = true; }
+}
+static void UpdateExtras() {
+    if (!g_extrasRun) return;
+    bool any = false; for (int i = 0; i < OPTIONS; i++) any = any || g_extras.On(i);
+    Extras x = g_extras;
+    if (any) RunOnMain([&] { MT_Extras(x); }, 1000);
+    else if (RunOnMain([] { MT_ExtrasOff(); }, 1000)) g_extrasRun = false;
+}
+
 // ---------------------------------------------------------------- Layout and look
 // The window has two panels: the content, which scrolls if the window is too small, and the status bar at the bottom.
 // Controls get their places in Arrange(); nothing is placed in CreateControls().
@@ -1695,12 +1871,12 @@ static int Arrange(int cw, int tableH, bool apply) {
     const bool wide = cw >= S(1080);
     const int iw = cw - 2 * M, w0 = wide ? (iw - 2 * G) * 36 / 100 : (iw - G) / 2, w2 = wide ? iw - 2 * G - 2 * w0 : iw, x1 = M + w0 + G;
     const int below = S(108), belowAdd = S(66), h2 = wide ? tableH : S(290);
-    cards.push_back({{M, y, M + w0, y + HEAD + tableH}, HEAD, 0});
+    cards.push_back({{M, y, M + w0, y + HEAD + tableH}, HEAD, 0, 0});
     Put(hCollsTitle, M + P, y + S(14), S(186), S(24));
     Put(hCollSearch, M + S(210), y + S(13), w0 - S(210) - P, S(24));
     Put(hColls, M + 1, y + HEAD + 1, w0 - 2, tableH - S(8));
 
-    cards.push_back({{x1, y, x1 + w0, y + HEAD + tableH}, HEAD, 0});
+    cards.push_back({{x1, y, x1 + w0, y + HEAD + tableH}, HEAD, 0, 0});
     Put(hItemsTitle, x1 + P, y + S(14), S(60), S(24)); Put(hItemsOf, x1 + P + S(64), y + S(18), w0 - 2 * P - S(64), S(18));
     Put(hItems, x1 + 1, y + HEAD + 1, w0 - 2, tableH - below);
     {
@@ -1711,7 +1887,7 @@ static int Arrange(int cw, int tableH, bool apply) {
         Put(ID_REPAIR, x, ry, half, ROW); Put(ID_REPAIRALL, x + half + S(8), ry, w - half - S(8), ROW);
     }
     int x2 = wide ? x1 + w0 + G : M, y2 = wide ? y : y + HEAD + tableH + G;
-    cards.push_back({{x2, y2, x2 + w2, y2 + HEAD + h2}, HEAD, 0});
+    cards.push_back({{x2, y2, x2 + w2, y2 + HEAD + h2}, HEAD, 0, 0});
     Put(hDefsTitle, x2 + P, y2 + S(14), S(130), S(24));
     { int sx = S(wide ? 152 : 210); Put(hSearch, x2 + sx, y2 + S(13), w2 - sx - P, S(24)); }
     Put(hDefs, x2 + 1, y2 + HEAD + 1, w2 - 2, h2 - belowAdd);
@@ -1721,21 +1897,41 @@ static int Arrange(int cw, int tableH, bool apply) {
         Put(ID_ADD, x + S(144), ry, bw, ROW); Put(ID_FIND, x + S(152) + bw, ry, w - S(152) - bw, ROW);
     }
     y = y2 + HEAD + h2 + G;
-    // Foldable section
-    {
-        const int head = S(48);
-        Card c{{M, y, cw - M, y + head}, head, 0};
-        Put(hSection, M + 1, y + 1, iw - 2, head - 2);
-        HWND all[] = {hMachineHead, hMachineHint, GetDlgItem(g_content, ID_MACHINE), hZombieHead, hZombieHint, GetDlgItem(g_content, ID_KILLALL)};
-        if (g_open) {
-            int half = iw / 2, b = y + head + S(16);
-            c.line = M + half;
-            for (int i = 0; i < 2; i++) {
-                int x = M + P + i * half, w = half - 2 * P;
-                Put(all[3 * i], x, b, w, S(22)); Put(all[3 * i + 1], x, b + S(26), w, S(20)); Put(all[3 * i + 2], x, b + S(56), std::min(S(210), w), S(38));
+    // Foldable sections
+    HWND parts[SECTIONS][6] = {
+        {},
+        {hMachineHead, hMachineHint, GetDlgItem(g_content, ID_MACHINE), hZombieHead, hZombieHint, GetDlgItem(g_content, ID_KILLALL)}};
+    for (int k = 0; k < SECTIONS; k++) {
+        const int head = S(48), x0 = M + P, w = iw - 2 * P;
+        Card c{{M, y, cw - M, y + head}, head, 0, 0};
+        Put(hSection[k], M + 1, y + 1, iw - 2, head - 2);
+        int b = y + head + S(14);
+        if (g_open[k]) {
+            if (k == SEC_WORLD) {
+                int half = iw / 2;
+                c.line = M + half;
+                for (int i = 0; i < 2; i++) {
+                    int x = x0 + i * half, pw = half - 2 * P;
+                    Put(parts[k][3 * i], x, b, pw, S(22)); Put(parts[k][3 * i + 1], x, b + S(26), pw, S(20)); Put(parts[k][3 * i + 2], x, b + S(54), std::min(S(210), pw), S(36));
+                }
+                b += S(104); c.lineEnd = b - S(8);
             }
-            c.r.bottom += S(16) + S(56) + S(38) + S(20);
-        } else for (HWND h : all) Hide(h);
+            // Check boxes first, then the numbers, each in as many columns as fit
+            for (bool check : {true, false}) {
+                int n = std::max(1, std::min(check ? 4 : 6, w / S(check ? 250 : 206))), i = 0;
+                for (auto& o : g_options) {
+                    if (o.section != k || o.check != check) continue;
+                    int x = x0 + (i % n) * (w / n), yy = b + i / n * S(check ? 28 : 34); i++;
+                    if (check) Put(o.h, x, yy, w / n - S(8), S(24));
+                    else { Put(o.hLabel, x, yy + S(6), S(130), S(20)); Put(o.h, x + S(132), yy + S(2), S(50), S(24)); Put(o.hUnit, x + S(186), yy + S(6), S(18), S(20)); }
+                }
+                if (i) b += (i + n - 1) / n * S(check ? 28 : 34) + S(6);
+            }
+            c.r.bottom = b + S(8);
+        } else {
+            for (HWND h : parts[k]) if (h) Hide(h);
+            for (auto& o : g_options) if (o.section == k) for (HWND h : {o.h, o.hLabel, o.hUnit}) if (h) Hide(h);
+        }
         cards.push_back(c); y = c.r.bottom + S(12);
     }
     int total = y + S(4) - top;
@@ -1761,7 +1957,7 @@ static void FitColumns(Table& t) {
 }
 
 static void Layout() {
-    static bool inside; if (!hSection || inside) return;
+    static bool inside; if (!hSection[SECTIONS - 1] || inside) return;
     RECT rc; GetClientRect(g_wnd, &rc);
     if (rc.right <= 0 || rc.bottom <= 0) return;              // minimized
     inside = true;
@@ -1780,7 +1976,7 @@ static void Layout() {
     }
     RECT cr; GetClientRect(g_content, &cr);
     for (Table* t : {&g_tColls, &g_tItems, &g_tDefs}) ReadColumns(*t);
-    g_dwp = BeginDeferWindowPos(50);
+    g_dwp = BeginDeferWindowPos(80);
     Arrange(cr.right, tableH, true);
     if (g_dwp) EndDeferWindowPos(g_dwp);
     g_dwp = nullptr;
@@ -1800,7 +1996,7 @@ static void PaintPanel(HWND h, HDC dc) {
             RoundRect(dc, c.r.left, c.r.top, c.r.right, c.r.bottom, S(14), S(14));
             if (c.r.bottom - c.r.top <= c.head + 2) continue;
             MoveToEx(dc, c.r.left + 1, c.r.top + c.head, nullptr); LineTo(dc, c.r.right - 1, c.r.top + c.head);
-            if (c.line) { MoveToEx(dc, c.line, c.r.top + c.head + S(18), nullptr); LineTo(dc, c.line, c.r.bottom - S(18)); }
+            if (c.line) { MoveToEx(dc, c.line, c.r.top + c.head + S(18), nullptr); LineTo(dc, c.line, c.lineEnd); }
         }
         SelectObject(dc, ob);
     }
@@ -1854,6 +2050,10 @@ static LRESULT CALLBACK ButtonProc(HWND h, UINT m, WPARAM wp, LPARAM lp, UINT_PT
     return pDefSubclassProc(h, m, wp, lp);
 }
 
+static std::wstring SectionSummary(int k) {
+    int n = 0; for (auto& o : g_options) n += o.section == k && g_extras.On(o.id);
+    return n ? std::to_wstring(n) + T(L" active") : L"";
+}
 // Rounded buttons: blue for the main actions, white for the rest; the title of the section has an arrow.
 static void DrawButton(DRAWITEMSTRUCT* d) {
     int id = (int)d->CtlID; HDC dc = d->hDC; RECT r = d->rcItem;
@@ -1861,19 +2061,22 @@ static void DrawButton(DRAWITEMSTRUCT* d) {
     bool hot = g_hot == d->hwndItem;
     wchar_t text[128] = L""; GetWindowTextW(d->hwndItem, text, 128);
     FillRect(dc, &r, g_onBg.count(d->hwndItem) ? g_bgBrush : g_cardBrush); SetBkMode(dc, TRANSPARENT);
-    if (id == ID_SECTION) {
+    if (id >= ID_SECTION && id < ID_SECTION + SECTIONS) {
+        int k = id - ID_SECTION;
         if (hot || down) {
             HBRUSH b = CreateSolidBrush(down ? C_DOWN : C_HOT); HGDIOBJ ob = SelectObject(dc, b), op = SelectObject(dc, GetStockObject(NULL_PEN));
             RoundRect(dc, r.left + S(4), r.top + S(4), r.right - S(4) + 1, r.bottom - S(4) + 1, S(10), S(10)); SelectObject(dc, ob); SelectObject(dc, op); DeleteObject(b);
         }
         int cx = r.left + S(26), cy = (r.top + r.bottom) / 2, a = S(5);
         POINT q[3];
-        if (g_open) { q[0] = {cx - a, cy - a / 2}; q[1] = {cx + a, cy - a / 2}; q[2] = {cx, cy + a / 2 + 1}; }
+        if (g_open[k]) { q[0] = {cx - a, cy - a / 2}; q[1] = {cx + a, cy - a / 2}; q[2] = {cx, cy + a / 2 + 1}; }
         else { q[0] = {cx - a / 2, cy - a}; q[1] = {cx - a / 2, cy + a}; q[2] = {cx + a / 2 + 1, cy}; }
         HBRUSH b = CreateSolidBrush(C_MUTED); HPEN n = CreatePen(PS_SOLID, 1, C_MUTED); HGDIOBJ ob = SelectObject(dc, b), op = SelectObject(dc, n);
         Polygon(dc, q, 3); SelectObject(dc, ob); SelectObject(dc, op); DeleteObject(b); DeleteObject(n);
         RECT t = r; t.left += S(44);
         SelectObject(dc, g_fontSec); SetTextColor(dc, C_TEXT); DrawTextW(dc, text, -1, &t, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        t.right -= S(20); SelectObject(dc, g_font); SetTextColor(dc, C_MUTED);
+        DrawTextW(dc, SectionSummary(k).c_str(), -1, &t, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     } else {
         bool on = id == ID_SETAMOUNT || id == ID_ADD || id == ID_MACHINE || id == ID_KILLALL;
         COLORREF fill = on ? (down ? C_ACCENT_DOWN : hot ? C_ACCENT_HOT : C_ACCENT) : (down ? C_DOWN : hot ? C_HOT : C_CARD);
@@ -1952,8 +2155,18 @@ static void CreateControls() {
     hZombieHead = Label(L"Zombies", g_fontBold); hZombieHint = Label(L"Kills all zombies nearby and credits them to you.", nullptr, true);
     Button(L"Kill all zombies", ID_KILLALL);
     hStatus = MakeCtl(L"STATIC", L"", SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS, 0, nullptr, 0, g_bar);
-    g_open = IniInt(L"SectionOpen", 1) != 0;
-    hSection = Button(L"Machine and zombies", ID_SECTION);
+    for (auto& o : g_options) {
+        int id = ID_OPTION + o.id;
+        if (o.check) o.h = MakeCtl(L"BUTTON", o.label, BS_AUTOCHECKBOX | WS_TABSTOP, id);
+        else { o.hLabel = Label(o.label); o.h = Edit(id, ES_CENTER); o.hUnit = Label(o.unit); SendMessageW(o.h, EM_SETLIMITTEXT, 7, 0); }
+        std::wstring saved = IniStr(o.key);
+        ShowOption(o, saved.empty() ? kOff[o.id] : std::min(std::max(_wtof(saved.c_str()), o.check ? 0 : o.min), o.check ? 1 : o.max));
+    }
+    ReadOptions();
+    for (int k = 0; k < SECTIONS; k++) {
+        g_open[k] = IniInt(L"SectionOpen" + std::to_wstring(k), 1) != 0;
+        hSection[k] = Button(k == SEC_PLAYER ? L"Player and weapons" : L"Machine and zombies", ID_SECTION + k);
+    }
     ApplyUiLanguage(true);
     { int n = IniInt(L"Names", 0); SendMessageW(hLang, CB_SETCURSEL, n > 0 && n < 3 ? n : 0, 0); }
 }
@@ -2059,6 +2272,7 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         CreateControls();
         SetTimer(h, START_TIMER, 100, nullptr);
         SetTimer(h, AUTO_TIMER, AUTO_INTERVAL_MS, nullptr);
+        SetTimer(h, EXTRAS_TIMER, 100, nullptr);
         return 0;
     case WM_SIZE: Layout(); return 0;
     case WM_GETMINMAXINFO: {
@@ -2072,6 +2286,7 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_TIMER:
         if (wp == START_TIMER) { KillTimer(h, START_TIMER); BusyGuard busy; Refresh(); }
         if (wp == AUTO_TIMER) AutoRefresh();
+        if (wp == EXTRAS_TIMER) UpdateExtras();
         return 0;
     case WM_CHECK_SELECTION:          // a click below the last row removes the selection
         if (SelColl() < 0) { ReloadStacks(); SetStatus(L""); }
@@ -2099,9 +2314,18 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         break;
     }
     case WM_COMMAND: {
-        if (g_programmatic) return 0;
+        if (g_programmatic || g_filling) return 0;
         BusyGuard busy;
         int code = HIWORD(wp);
+        for (auto& o : g_options) {
+            if (LOWORD(wp) != ID_OPTION + o.id) continue;
+            if (code != (o.check ? BN_CLICKED : EN_CHANGE) && code != EN_KILLFOCUS) return 0;
+            ReadOptions();
+            if (code == EN_KILLFOCUS && !o.check) ShowOption(o, g_extras.v[o.id]);
+            if (code != EN_CHANGE || o.check) IniSet(o.key, NumberText(g_extras.v[o.id]));
+            for (HWND s : hSection) InvalidateRect(s, nullptr, FALSE);
+            return 0;
+        }
         switch (LOWORD(wp)) {
         case ID_REFRESH: Refresh(); break;
         case ID_RELOAD: SetStatus(T(L"Reloading editor \u2026")); g_api->RequestReload(); break;
@@ -2128,11 +2352,13 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             SetStatus(ok ? res : T(L"Game not responding."));
             break;
         }
-        case ID_SECTION:
-            g_open = !g_open;
-            IniSet(L"SectionOpen", g_open);
+        case ID_SECTION: case ID_SECTION + 1: {
+            int k = LOWORD(wp) - ID_SECTION;
+            g_open[k] = !g_open[k];
+            IniSet(L"SectionOpen" + std::to_wstring(k), g_open[k]);
             Layout();
             break;
+        }
         case IDOK:                    // Enter in an amount field
             if (GetFocus() == hAmount) ChangeStack(false);
             else if (GetFocus() == hAddAmount) AddItem();
@@ -2149,13 +2375,15 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         [[fallthrough]];
     case WM_TRAINER_STOP: {
         SaveWindow();
+        for (auto& o : g_options) IniSet(o.key, NumberText(g_extras.v[o.id]));
+        if (g_extrasRun) RunOnMain([] { MT_ExtrasOff(); }, 3000);
         RECT wr; if (!IsIconic(h) && !IsZoomed(h) && GetWindowRect(h, &wr)) { g_api->winX = wr.left; g_api->winY = wr.top; }
         DestroyWindow(h);
         return 0;
     }
     case WM_EXITSIZEMOVE: SaveWindow(); return 0;
     case WM_DESTROY:
-        KillTimer(h, AUTO_TIMER); KillTimer(h, START_TIMER);
+        KillTimer(h, AUTO_TIMER); KillTimer(h, START_TIMER); KillTimer(h, EXTRAS_TIMER);
         PostQuitMessage(0);
         return 0;
     }
@@ -2197,7 +2425,7 @@ static DWORD WINAPI UiThread(LPVOID ready) {
     WNDCLASSW pc{};
     pc.lpfnWndProc = PanelProc; pc.hInstance = g_self; pc.lpszClassName = L"SMTrainerPanel"; pc.hCursor = wc.hCursor;
     RegisterClassW(&pc);
-    int w = S(1360), ht = S(860);
+    int w = S(1360), ht = S(1000);
     w = std::max(IniInt(L"WindowW", w), S(840)); ht = std::max(IniInt(L"WindowH", ht), S(480));
     if (!IniStr(L"WindowX").empty()) {                        // last position, unless that screen is gone
         int x = IniInt(L"WindowX", 80), y = IniInt(L"WindowY", 80); RECT bar{x, y, x + w, y + 40};
@@ -2238,6 +2466,8 @@ extern "C" __declspec(dllexport) bool CoreStart(LoaderApi* api) {
         MessageBoxW(nullptr, L"This game version is not supported (see SMTrainer.log).", L"SM Trainer", MB_ICONERROR | MB_TOPMOST);
         return false;
     }
+    pHandleNew = (decltype(pHandleNew))(void*)GetProcAddress(ga, "il2cpp_gchandle_new");
+    pHandleFree = (decltype(pHandleFree))(void*)GetProcAddress(ga, "il2cpp_gchandle_free");
     HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     g_uiThread = CreateThread(nullptr, 0, UiThread, ready, 0, &g_uiThreadId);
     WaitForSingleObject(ready, 10000);

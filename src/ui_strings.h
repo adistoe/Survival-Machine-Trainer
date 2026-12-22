@@ -42,6 +42,11 @@ static const UiString kUiStrings[] = {
     {L"Repair machine", L"Maschine reparieren"},
     {L"Kill all zombies", L"Alle Zombies t\u00F6ten"},
     {L"Delete item", L"Item l\u00F6schen"},
+    // options
+    {L"Player and weapons", L"Spieler und Waffen"},
+    {L" active", L" aktiv"},
+    {L"God mode", L"Gott-Modus"},
+    {L"Invisible to enemies", L"Unsichtbar f\u00FCr Gegner"},
     // inventory roles
     {L"Your inventory", L"Dein Inventar"},
     {L"Other player's inventory", L"Inventar Mitspieler"},
