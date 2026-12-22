@@ -49,6 +49,9 @@ static const UiString kUiStrings[] = {
     {L"Invisible to enemies", L"Unsichtbar f\u00FCr Gegner"},
     {L"Jump height \u00D7", L"Sprungh\u00F6he \u00D7"},
     {L"Jumps in a row", L"Spr\u00FCnge am St\u00FCck"},
+    {L"Tools and weapons do not wear out", L"Werkzeuge/Waffen ohne Abnutzung"},
+    {L"Damage dealt \u00D7", L"Schaden austeilen \u00D7"},
+    {L"Damage taken", L"Schaden einstecken"},
     // inventory roles
     {L"Your inventory", L"Dein Inventar"},
     {L"Other player's inventory", L"Inventar Mitspieler"},

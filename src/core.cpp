@@ -1370,12 +1370,16 @@ static std::wstring MT_Diagnose() {
 // All options work at runtime only: nothing is written to the save, and MT_ExtrasOff() puts everything back.
 enum {
     O_GOD, O_INVISIBLE,
+    O_NOWEAR,
     O_JUMP, O_JUMPS,
+    O_DEAL, O_TAKE,
     OPTIONS
 };
 static const double kOff[OPTIONS] = {
     0, 0,
+    0,
     1, 1,
+    1, 100,
 };
 struct Extras { double v[OPTIONS]; bool On(int o) const { return v[o] != kOff[o]; } };
 
@@ -1526,6 +1530,46 @@ static void UpdateJump(const Extras& x) {
     SetField<int32_t>(j, "m_MaxAirborneJumpCount", count < 0 ? count : std::max(count, x.v[O_JUMPS] - 1));
 }
 
+// The game adds up all modifiers of a character (buffs, equipment). One more entry of our own changes damage and wear
+// for the local player only. Values of StatType in the game:
+enum { STAT_DAMAGE = 0, STAT_DURABILITY = 6, STAT_DAMAGE_REDUCTION = 13 };
+static std::map<int, Il2CppObject*> g_modifiers;               // only used if the game's list still contains it
+static void SetModifier(int stat, bool on, float value) {
+    Il2CppObject* s = Player(P_SCALING);
+    Il2CppObject* all = s ? FieldObj(s, "_globalModifiers") : nullptr;
+    bool ok = false;
+    Il2CppObject* list = all ? CallByName(all, "get_Item", {&stat}, &ok) : nullptr;
+    if (!list) { if (s) LogOnce("modifier list not found"); return; }
+    std::vector<Il2CppObject*> items = ListItems(list);
+    Il2CppObject* mine = g_modifiers.count(stat) ? g_modifiers[stat] : nullptr;
+    bool present = mine && std::find(items.begin(), items.end(), mine) != items.end();
+    Il2CppClass* k = il2cpp_object_get_class(s);
+    if (!on) {
+        if (present) Call(FindMethodPrefix(k, "RemoveModifier", {"StatType", "ModifierData"}), s, {&stat, mine});
+        g_modifiers.erase(stat);
+        return;
+    }
+    if (!present) {
+        Il2CppClass* mk = FindClass("", "ModifierData");
+        const MethodInfo* add = FindMethodPrefix(k, "AddModifier", {"StatType", "ModifierData"});
+        if (!mk || !add) { LogOnce("modifiers not available"); return; }
+        mine = il2cpp_object_new(mk);
+        CallByName(mine, ".ctor");
+        float* from = (float*)FieldPtr(mine, "MinHealth"); float* to = (float*)FieldPtr(mine, "maxHealth");
+        if (!from || !to || !FieldPtr(mine, "Value")) { LogOnce("modifier fields not found"); return; }
+        *from = -1; *to = 1e9f;                                // independent of the player's health
+        Call(add, s, {&stat, mine}, &ok);
+        if (!ok) return;
+        g_modifiers[stat] = mine;
+    }
+    *(float*)FieldPtr(mine, "Value") = value;
+}
+static void UpdateModifiers(const Extras& x) {
+    SetModifier(STAT_DAMAGE, x.On(O_DEAL), (float)(x.v[O_DEAL] - 1));
+    SetModifier(STAT_DAMAGE_REDUCTION, x.On(O_TAKE), (float)(1 - x.v[O_TAKE] / 100));
+    SetModifier(STAT_DURABILITY, x.On(O_NOWEAR), 1e6f);        // the game divides the wear by this
+}
+
 static void MT_Extras(const Extras& x) {
     std::string err;
     if (!InitApi(err)) return;
@@ -1534,6 +1578,7 @@ static void MT_Extras(const Extras& x) {
     if (slow) slowAt = GetTickCount();
     UpdateHealth(x);
     if (slow) UpdateJump(x);
+    if (slow) UpdateModifiers(x);
     (void)slow;
 }
 
@@ -1544,6 +1589,7 @@ static void MT_ExtrasOff() {
     Extras x; for (int i = 0; i < OPTIONS; i++) x.v[i] = kOff[i];
     UpdateHealth(x);
     if (!g_tweaks.empty()) UpdateJump(x);
+    if (!g_modifiers.empty()) UpdateModifiers(x);
     g_tweaks.clear();
     g_player.Clear();
 }
@@ -1867,8 +1913,11 @@ struct Option {
 static Option g_options[] = {
     {O_GOD, SEC_PLAYER, L"GodMode", L"God mode", true},
     {O_INVISIBLE, SEC_PLAYER, L"Invisible", L"Invisible to enemies", true},
+    {O_NOWEAR, SEC_PLAYER, L"NoWear", L"Tools and weapons do not wear out", true},
     {O_JUMP, SEC_PLAYER, L"JumpHeight", L"Jump height \u00D7", false, 1, 20, L""},
     {O_JUMPS, SEC_PLAYER, L"Jumps", L"Jumps in a row", false, 1, 99, L""},
+    {O_DEAL, SEC_PLAYER, L"DamageDealt", L"Damage dealt \u00D7", false, 1, 1000, L""},
+    {O_TAKE, SEC_PLAYER, L"DamageTaken", L"Damage taken", false, 0, 100, L"%"},
 };
 static Extras g_extras;               // values in use
 static bool g_extrasRun;              // an option is or was active, so the game needs an update
