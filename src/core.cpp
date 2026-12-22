@@ -13,6 +13,7 @@
 #include <set>
 #include <map>
 #include <cmath>
+#include <random>
 #include <functional>
 #include <algorithm>
 #include <unordered_map>
@@ -1707,6 +1708,56 @@ static void MT_ExtrasOff() {
     g_player.Clear();
 }
 
+// Spawning zombies, the same way as the quests of the game do it. Values of EnemyType in the game:
+struct ZombieType { int type; const wchar_t* key; const wchar_t* label; };
+static const ZombieType kZombies[] = {
+    {0, L"Basic", L"Normal"}, {1, L"Armored", L"Armored"}, {2, L"Range", L"Ranged"}, {3, L"Bomber", L"Sticky bomber"},
+    {4, L"GraveDigger", L"Grave digger"}, {5, L"Stinker", L"Stinker"}, {8, L"Healer", L"Healer"}};
+static const int ZOMBIES = sizeof(kZombies) / sizeof(*kZombies), MAX_SPAWN = 100;
+
+// Spawns up to count zombies of random types out of the given ones around the player. Returns how many appeared.
+static int MT_SpawnZombies(int count, const std::vector<int>& types, std::wstring& problem) {
+    std::string err;
+    if (!InitApi(err)) { problem = W(err); return 0; }
+    Il2CppObject* move = Player(P_MOVE);
+    if (!move) { problem = T(L"Player not found. Load a save first."); return 0; }
+    Il2CppClass* nk = FindClass("", "NetworkEnemySpawner");
+    const MethodInfo* get = nk ? FindMethod(nk, "get_Instance", 0) : nullptr;
+    Il2CppObject* net = get ? Call(get, nullptr, {}) : nullptr;
+    if (!net || !Alive(net)) { problem = T(L"No zombies can be spawned here."); return 0; }
+    if (!BoolCall(net, "get_HasStateAuthority")) { problem = T(L"Only the host can spawn zombies."); return 0; }
+
+    // Types the game has loaded, and a spawner that is always there (used by quests and at night)
+    std::vector<int> usable;
+    for (Il2CppObject* e : ListItems(FieldObj(net, "allEnemy"))) {
+        int* t = (int*)FieldPtr(e, "type");
+        if (t && FieldObj(e, "manager") && std::find(types.begin(), types.end(), *t) != types.end()) usable.push_back(*t);
+    }
+    if (usable.empty()) { problem = T(L"The game does not offer these types here."); return 0; }
+    Il2CppObject* spawner = nullptr;
+    for (const char* owner : {"CombatFacade", "VehicleCombatManager"})
+        if (Il2CppClass* k = FindClass("", owner))
+            for (Il2CppObject* o : FindSceneObjects(k)) if (!spawner) { spawner = FieldObj(o, "spawner"); if (spawner && !Alive(spawner)) spawner = nullptr; }
+    const MethodInfo* spawn = spawner ? FindMethodPrefix(il2cpp_object_get_class(spawner), "Spawn", {"Vector3", "EnemyType", "Transform", "Boolean", "Single", "Single"}) : nullptr;
+    Il2CppObject* transform = CallByName(move, "get_transform");
+    Il2CppObject* position = transform ? CallByName(transform, "get_position") : nullptr;
+    if (!spawn || !position) { LogOnce(spawn ? "player position not found" : "enemy spawner not found"); problem = T(L"No zombies can be spawned here."); return 0; }
+
+    static std::mt19937 rng(GetTickCount());
+    float at[3]; memcpy(at, il2cpp_object_unbox(position), sizeof(at));
+    int done = 0;
+    for (int i = 0; i < count; i++) {
+        double angle = std::uniform_real_distribution<double>(0, 6.2832)(rng), distance = std::uniform_real_distribution<double>(7, 14)(rng);
+        float p[3] = {(float)(at[0] + std::cos(angle) * distance), at[1] + 3, (float)(at[2] + std::sin(angle) * distance)};   // the game puts them on the ground below
+        int type = usable[std::uniform_int_distribution<size_t>(0, usable.size() - 1)(rng)];
+        bool machineCombat = false, ok = false; float zero = 0;
+        Il2CppObject* zombie = Call(spawn, spawner, {p, &type, nullptr, &machineCombat, &zero, &zero}, &ok);
+        if (!ok || !zombie) { problem = T(L"The game refused to spawn more zombies (see SMTrainer.log)."); break; }
+        done++;
+    }
+    return done;
+}
+
 // The "unstuck" teleport of the game: it takes the player to the machine after a countdown of 5 seconds.
 static std::wstring MT_Teleport() {
     Il2CppObject* a = Ability("ToFarAbility");
@@ -1731,11 +1782,11 @@ static bool RunOnMain(std::function<void()> fn, UINT timeoutMs = 15000) {
 enum {
     ID_COLLS = 100, ID_ITEMS, ID_REFRESH, ID_AMOUNT, ID_SETAMOUNT, ID_DELETE,
     ID_SEARCH, ID_DEFS, ID_ADDAMOUNT, ID_ADD, ID_COLLSEARCH, ID_DIAG, ID_RELOAD, ID_FIND, ID_REPAIR, ID_REPAIRALL, ID_LANG, ID_MACHINE, ID_KILLALL, ID_TELEPORT,
-    ID_SECTION, ID_OPTION = ID_SECTION + 10
+    ID_SPAWN, ID_SPAWNCOUNT, ID_ZOMBIE, ID_SECTION = ID_ZOMBIE + 20, ID_OPTION = ID_SECTION + 10
 };
 static const UINT WM_TRAINER_STOP = WM_APP + 0x3B0, WM_CHECK_SELECTION = WM_APP + 0x3B1;
 static HWND g_wnd, g_content, g_bar, hColls, hCollSearch, hItems, hAmount, hSearch, hDefs, hAddAmount, hStatus, hLang, hSection[2];
-static HWND hTitle, hSub, hNames, hCollsTitle, hItemsTitle, hItemsOf, hDefsTitle, hAmountLabel, hAddLabel, hMachineHead, hMachineHint, hZombieHead, hZombieHint, hTeleport;
+static HWND hTitle, hSub, hNames, hCollsTitle, hItemsTitle, hItemsOf, hDefsTitle, hAmountLabel, hAddLabel, hMachineHead, hMachineHint, hZombieHead, hZombieHint, hTeleport, hSpawnLabel, hSpawnCount, hZombie[ZOMBIES];
 static bool g_findActive = false;     // inventory table restricted to the locations of an item
 static bool g_busy = false;           // a user action (or its message box) is in progress
 static bool g_programmatic = false;   // a table is being refilled by code, ignore selection events
@@ -2137,11 +2188,13 @@ static int Arrange(int cw, int tableH, bool apply) {
         {hMachineHead, hMachineHint, GetDlgItem(g_content, ID_MACHINE), hZombieHead, hZombieHint, GetDlgItem(g_content, ID_KILLALL)}};
     HWND tele[] = {hTeleport, GetDlgItem(g_content, ID_TELEPORT)};
     for (int k = 0; k < SECTIONS; k++) {
-        const int head = S(48), x0 = M + P, w = iw - 2 * P;
+        const int head = S(48), x0 = M + P;
+        int w = iw - 2 * P;
         Card c{{M, y, cw - M, y + head}, head, 0, 0};
         Put(hSection[k], M + 1, y + 1, iw - 2, head - 2);
         int b = y + head + S(14);
         if (g_open[k]) {
+            int spawnEnd = 0;
             if (k == SEC_WORLD) {
                 int half = iw / 2;
                 c.line = M + half;
@@ -2149,11 +2202,20 @@ static int Arrange(int cw, int tableH, bool apply) {
                     int x = x0 + i * half, pw = half - 2 * P;
                     Put(parts[k][3 * i], x, b, pw, S(22)); Put(parts[k][3 * i + 1], x, b + S(26), pw, S(20)); Put(parts[k][3 * i + 2], x, b + S(54), std::min(S(210), pw), S(36));
                 }
-                b += S(104); c.lineEnd = b - S(8);
+                b += S(104);
+                // Spawning in the right half: button and number next to the other one if there is room, types below
+                int x = x0 + half, pw = half - 2 * P, n = std::max(1, std::min(4, pw / S(145)));
+                for (int i = 0; i < ZOMBIES; i++) Put(hZombie[i], x + (i % n) * (pw / n), b + i / n * S(28), pw / n - S(6), S(24));
+                spawnEnd = b + (ZOMBIES + n - 1) / n * S(28) + S(6);
+                bool beside = pw >= S(560);
+                int sx = beside ? x + S(218) : x, sy = beside ? b - S(50) : spawnEnd;
+                Put(ID_SPAWN, sx, sy, S(190), S(36)); Put(hSpawnLabel, sx + S(202), sy + S(9), S(60), S(20)); Put(hSpawnCount, sx + S(264), sy + S(6), S(54), S(24));
+                if (!beside) spawnEnd += S(44);
+                w = half - 2 * P;
             }
             // Check boxes first, then the numbers, each in as many columns as fit
             for (bool check : {true, false}) {
-                int n = std::max(1, std::min(4, w / S(check ? 250 : 206))), i = 0;
+                int n = std::max(1, std::min(k == SEC_WORLD ? 2 : 4, w / S(check ? 250 : 206))), i = 0;
                 for (auto& o : g_options) {
                     if (o.section != k || o.check != check) continue;
                     int x = x0 + (i % n) * (w / n), yy = b + i / n * S(check ? 28 : 34); i++;
@@ -2163,9 +2225,11 @@ static int Arrange(int cw, int tableH, bool apply) {
                 if (i) b += (i + n - 1) / n * S(check ? 28 : 34) + S(6);
             }
             if (k == SEC_PLAYER) { Put(tele[1], x0, b + S(2), S(240), S(36)); Put(tele[0], x0 + S(254), b + S(11), w - S(254), S(20)); b += S(44); }
+            b = std::max(b, spawnEnd); c.lineEnd = b - S(4);
             c.r.bottom = b + S(8);
         } else {
             for (HWND h : parts[k]) if (h) Hide(h);
+            if (k == SEC_WORLD) { for (HWND h : hZombie) Hide(h); for (HWND h : {hSpawnLabel, hSpawnCount, GetDlgItem(g_content, ID_SPAWN)}) Hide(h); }
             for (auto& o : g_options) if (o.section == k) for (HWND h : {o.h, o.hLabel, o.hUnit}) if (h) Hide(h);
             if (k == SEC_PLAYER) for (HWND h : tele) Hide(h);
         }
@@ -2206,14 +2270,14 @@ static void Layout() {
     for (int pass = 0; pass < 2; pass++) {                    // the scroll bar takes width, so measure again once it shows
         RECT cr; GetClientRect(g_content, &cr);
         int fixed = Arrange(cr.right, 0, false);
-        tableH = std::max(S(300), (int)cr.bottom - fixed); g_contentH = fixed + tableH;
+        tableH = std::max(S(260), (int)cr.bottom - fixed); g_contentH = fixed + tableH;
         g_scroll = std::max(0, std::min(g_scroll, g_contentH - (int)cr.bottom));
         SCROLLINFO si{}; si.cbSize = sizeof(si); si.fMask = SIF_RANGE | SIF_PAGE | SIF_POS; si.nMax = g_contentH - 1; si.nPage = (UINT)std::max(1L, cr.bottom); si.nPos = g_scroll;
         SetScrollInfo(g_content, SB_VERT, &si, TRUE);
     }
     RECT cr; GetClientRect(g_content, &cr);
     for (Table* t : {&g_tColls, &g_tItems, &g_tDefs}) ReadColumns(*t);
-    g_dwp = BeginDeferWindowPos(80);
+    g_dwp = BeginDeferWindowPos(100);
     Arrange(cr.right, tableH, true);
     if (g_dwp) EndDeferWindowPos(g_dwp);
     g_dwp = nullptr;
@@ -2315,7 +2379,7 @@ static void DrawButton(DRAWITEMSTRUCT* d) {
         t.right -= S(20); SelectObject(dc, g_font); SetTextColor(dc, C_MUTED);
         DrawTextW(dc, SectionSummary(k).c_str(), -1, &t, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     } else {
-        bool on = id == ID_SETAMOUNT || id == ID_ADD || id == ID_TELEPORT || id == ID_MACHINE || id == ID_KILLALL;
+        bool on = id == ID_SETAMOUNT || id == ID_ADD || id == ID_TELEPORT || id == ID_SPAWN || id == ID_MACHINE || id == ID_KILLALL;
         COLORREF fill = on ? (down ? C_ACCENT_DOWN : hot ? C_ACCENT_HOT : C_ACCENT) : (down ? C_DOWN : hot ? C_HOT : C_CARD);
         HPEN pen = CreatePen(PS_SOLID, 1, on ? fill : hot ? RGB(140, 170, 205) : RGB(200, 205, 212)); HBRUSH br = CreateSolidBrush(fill);
         HGDIOBJ op = SelectObject(dc, pen), ob = SelectObject(dc, br);
@@ -2392,6 +2456,13 @@ static void CreateControls() {
     hZombieHead = Label(L"Zombies", g_fontBold); hZombieHint = Label(L"Kills all zombies nearby and credits them to you.", nullptr, true);
     Button(L"Kill all zombies", ID_KILLALL);
     hStatus = MakeCtl(L"STATIC", L"", SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS, 0, nullptr, 0, g_bar);
+    for (int i = 0; i < ZOMBIES; i++) {
+        hZombie[i] = MakeCtl(L"BUTTON", kZombies[i].label, BS_AUTOCHECKBOX | WS_TABSTOP, ID_ZOMBIE + i);
+        SendMessageW(hZombie[i], BM_SETCHECK, IniInt(std::wstring(L"Spawn") + kZombies[i].key, 1) ? BST_CHECKED : BST_UNCHECKED, 0);
+    }
+    hSpawnLabel = Label(L"Number:"); hSpawnCount = Edit(ID_SPAWNCOUNT, ES_NUMBER | ES_CENTER); SendMessageW(hSpawnCount, EM_SETLIMITTEXT, 3, 0);
+    SetWindowTextW(hSpawnCount, std::to_wstring(std::min(std::max(IniInt(L"SpawnCount", 5), 1), MAX_SPAWN)).c_str());
+    Button(L"Spawn zombies", ID_SPAWN);
     Button(L"Teleport to the machine", ID_TELEPORT);
     hTeleport = Label(L"Works like \u201CUnstuck\u201D in the menu of the game, after 5 seconds.", nullptr, true);
     for (auto& o : g_options) {
@@ -2488,6 +2559,26 @@ static void FindItem() {
     FillColls(nullptr, true); ReloadStacks();
     SetStatus(res);
 }
+// Zombies appear two at a time, so that the game does not stutter.
+static int g_spawnLeft, g_spawned;
+static void SpawnZombies() {
+    bool ok; int n = ReadInt(hSpawnCount, ok);
+    if (!ok || n < 1 || n > MAX_SPAWN) { SetStatus(T(L"Please enter a number of zombies between 1 and 100.")); return; }
+    IniSet(L"SpawnCount", n);
+    g_spawnLeft = n; g_spawned = 0;
+}
+static void SpawnStep() {
+    if (!g_spawnLeft) return;
+    std::vector<int> types;
+    for (int i = 0; i < ZOMBIES; i++) if (SendMessageW(hZombie[i], BM_GETCHECK, 0, 0) == BST_CHECKED) types.push_back(kZombies[i].type);
+    if (types.empty()) { g_spawnLeft = 0; SetStatus(T(L"Please tick at least one type of zombie.")); return; }
+    int want = std::min(g_spawnLeft, 2), done = 0;
+    std::wstring problem;
+    if (!RunOnMain([&] { done = MT_SpawnZombies(want, types, problem); }, 5000)) problem = T(L"Game not responding.");
+    g_spawned += done;
+    g_spawnLeft = problem.empty() ? g_spawnLeft - want : 0;
+    SetStatus((g_spawned || problem.empty() ? std::to_wstring(g_spawned) + T(L" zombies spawned. ") : L"") + problem);
+}
 static void ChooseNames() {
     int lang = (int)SendMessageW(hLang, CB_GETCURSEL, 0, 0);
     IniSet(L"Names", lang);
@@ -2525,7 +2616,7 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_TIMER:
         if (wp == START_TIMER) { KillTimer(h, START_TIMER); BusyGuard busy; Refresh(); }
         if (wp == AUTO_TIMER) AutoRefresh();
-        if (wp == EXTRAS_TIMER) UpdateExtras();
+        if (wp == EXTRAS_TIMER) { UpdateExtras(); SpawnStep(); }
         return 0;
     case WM_CHECK_SELECTION:          // a click below the last row removes the selection
         if (SelColl() < 0) { ReloadStacks(); SetStatus(L""); }
@@ -2584,6 +2675,12 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case ID_ADD: AddItem(); break;
         case ID_FIND: FindItem(); break;
         case ID_LANG: if (code == CBN_SELCHANGE) ChooseNames(); break;
+        case ID_SPAWN: SpawnZombies(); break;
+        case ID_ZOMBIE ... ID_ZOMBIE + ZOMBIES - 1: {
+            int i = LOWORD(wp) - ID_ZOMBIE;
+            if (code == BN_CLICKED) IniSet(std::wstring(L"Spawn") + kZombies[i].key, SendMessageW(hZombie[i], BM_GETCHECK, 0, 0) == BST_CHECKED);
+            break;
+        }
         case ID_TELEPORT: {
             std::wstring res;
             SetStatus(RunOnMain([&] { res = MT_Teleport(); }) ? res : T(L"Game not responding."));
@@ -2606,6 +2703,7 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case IDOK:                    // Enter in an amount field
             if (GetFocus() == hAmount) ChangeStack(false);
             else if (GetFocus() == hAddAmount) AddItem();
+            else if (GetFocus() == hSpawnCount) SpawnZombies();
             break;
         case IDCANCEL:                // Esc in a search field
             if (GetFocus() == hSearch || GetFocus() == hCollSearch) { SetWindowTextW(GetFocus(), L""); if (GetFocus() == hSearch) FillDefs(); else { FillColls(); ReloadStacks(); } }
@@ -2669,7 +2767,7 @@ static DWORD WINAPI UiThread(LPVOID ready) {
     WNDCLASSW pc{};
     pc.lpfnWndProc = PanelProc; pc.hInstance = g_self; pc.lpszClassName = L"SMTrainerPanel"; pc.hCursor = wc.hCursor;
     RegisterClassW(&pc);
-    int w = S(1360), ht = S(1000);
+    int w = S(1360), ht = S(1030);
     w = std::max(IniInt(L"WindowW", w), S(840)); ht = std::max(IniInt(L"WindowH", ht), S(480));
     if (!IniStr(L"WindowX").empty()) {                        // last position, unless that screen is gone
         int x = IniInt(L"WindowX", 80), y = IniInt(L"WindowY", 80); RECT bar{x, y, x + w, y + 40};
