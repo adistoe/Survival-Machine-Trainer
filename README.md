@@ -47,6 +47,15 @@ If the game runs in exclusive fullscreen, switch it to borderless window or use 
 
 **Closing the window** only hides it. Start `SMTrainer.exe` again to show it. The trainer is gone once the game is closed.
 
+## Antivirus warnings
+
+Your antivirus program may report the trainer, even if nothing is wrong with it (a false positive). The reason is how it works: `SMTrainer.exe` loads a DLL into the running game, and malware uses the same technique. The files are also not signed and hardly known.
+
+- The trainer attaches only to `SurvivalMachine.exe` and contains no network code.
+- The complete source code is in this repository. You can check it and [build the trainer yourself](#build).
+- Download the trainer only from the releases of this repository.
+- If your antivirus program blocks it, allow only the folder of the trainer. Do not switch the antivirus program off.
+
 ## Manual
 
 **Back up your save** before you use the trainer. Saves are usually located in `%USERPROFILE%\AppData\LocalLow\<Studio>\SurvivalMachine`. Changes become permanent the next time the game saves.
