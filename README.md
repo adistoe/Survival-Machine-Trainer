@@ -45,7 +45,7 @@ If the game runs in exclusive fullscreen, switch it to borderless window or use 
 
 **Update without restarting the game:** Replace `SMTrainerCore.dll` with the new version, then click "Reload" or start `SMTrainer.exe` again. Restart the game only if `SMTrainerLoader.dll` or `SMTrainer.exe` have changed too.
 
-**Closing the window** only hides it. Start `SMTrainer.exe` again to show it. The trainer is gone once the game is closed.
+**Closing the window** ends the trainer. Start `SMTrainer.exe` to open it again, the game can keep running.
 
 ## Antivirus warnings
 

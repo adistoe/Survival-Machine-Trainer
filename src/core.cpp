@@ -2135,9 +2135,10 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     }
+    // Closing the window ends the trainer. The loader stays in the game; starting SMTrainer.exe again loads the trainer anew.
     case WM_CLOSE:
-        ShowWindow(h, SW_HIDE);   // Trainer stays loaded; starting SMTrainer.exe again shows the window.
-        return 0;
+        Log("Window closed");
+        [[fallthrough]];
     case WM_TRAINER_STOP: {
         SaveWindow();
         RECT wr; if (!IsIconic(h) && !IsZoomed(h) && GetWindowRect(h, &wr)) { g_api->winX = wr.left; g_api->winY = wr.top; }
