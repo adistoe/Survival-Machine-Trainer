@@ -1373,6 +1373,7 @@ enum {
     O_NOWEAR,
     O_INSTANT,
     O_JUMP, O_JUMPS,
+    O_SPEED,
     O_DEAL, O_TAKE,
     O_RELOAD,
     O_MACHINE,
@@ -1384,6 +1385,7 @@ static const double kOff[OPTIONS] = {
     0,
     0,
     1, 1,
+    1,
     1, 100,
     1,
     0,
@@ -1538,6 +1540,29 @@ static void UpdateJump(const Extras& x) {
     SetField<int32_t>(j, "m_MaxAirborneJumpCount", count < 0 ? count : std::max(count, x.v[O_JUMPS] - 1));
 }
 
+// Walking speed. Buffs of the game add to the acceleration and later take the same amount away again, while other states
+// may set it to a fixed value (crouching). A changed value that is still close to ours comes from a buff. Our own value
+// is slightly off, so that it never equals one of the game by chance.
+static struct { Il2CppObject* move; float base[3], set[3]; } g_speed;
+static void UpdateSpeed(const Extras& x) {
+    Il2CppObject* move = Player(P_MOVE);
+    float* a = move ? (float*)FieldPtr(move, "m_MotorAcceleration") : nullptr;
+    if (!a || (!x.On(O_SPEED) && g_speed.move != move)) { if (move && !a) LogOnce("field not found: m_MotorAcceleration"); return; }
+    if (g_speed.move != move) { g_speed.move = move; for (int i = 0; i < 3; i++) g_speed.base[i] = g_speed.set[i] = a[i]; }
+    float toSet = 0, toBase = 0, size = 0;
+    for (int i = 0; i < 3; i++) { toSet += std::fabs(a[i] - g_speed.set[i]); toBase += std::fabs(a[i] - g_speed.base[i]); size += std::fabs(g_speed.set[i]); }
+    bool buff = toSet < toBase && toSet > size * 1e-3f;
+    if (toSet > size * 1e-5f) for (int i = 0; i < 3; i++) g_speed.base[i] = buff ? a[i] - (g_speed.set[i] - g_speed.base[i]) : a[i];
+    double times = x.On(O_SPEED) ? x.v[O_SPEED] * 1.0001 : 1;
+    for (int i = 0; i < 3; i++) a[i] = g_speed.set[i] = (float)(g_speed.base[i] * times);
+    static struct { Il2CppObject* move; float base[3], set[3]; } air;   // buffs do not touch the acceleration in the air
+    if (float* p = (float*)FieldPtr(move, "m_MotorAirborneAcceleration")) {
+        if (air.move != move || p[0] != air.set[0] || p[2] != air.set[2]) { air.move = move; for (int i = 0; i < 3; i++) air.base[i] = p[i]; }
+        for (int i = 0; i < 3; i++) p[i] = air.set[i] = (float)(air.base[i] * times);
+    }
+    if (!x.On(O_SPEED)) g_speed.move = nullptr;
+}
+
 // The game adds up all modifiers of a character (buffs, equipment). One more entry of our own changes damage and wear
 // for the local player only. Values of StatType in the game:
 enum { STAT_DAMAGE = 0, STAT_DURABILITY = 6, STAT_DAMAGE_REDUCTION = 13 };
@@ -1643,6 +1668,7 @@ static void MT_Extras(const Extras& x) {
     if (slow) slowAt = GetTickCount();
     UpdateHealth(x);
     if (slow) UpdateJump(x);
+    if (slow) UpdateSpeed(x);
     if (slow) UpdateModifiers(x);
     if (x.On(O_INSTANT) || x.On(O_RELOAD)) UpdateReload(x);
     if (slow && (x.On(O_MACHINE) || !g_protected.empty())) UpdateMachine(x.On(O_MACHINE));
@@ -1658,6 +1684,7 @@ static void MT_ExtrasOff() {
     Extras x; for (int i = 0; i < OPTIONS; i++) x.v[i] = kOff[i];
     UpdateHealth(x);
     if (!g_tweaks.empty()) UpdateJump(x);
+    UpdateSpeed(x);
     if (!g_modifiers.empty()) UpdateModifiers(x);
     if (!g_protected.empty()) UpdateMachine(false);
     if (g_heaters.at) UpdateHeaters(1);
@@ -1998,6 +2025,7 @@ static Option g_options[] = {
     {O_INSTANT, SEC_PLAYER, L"InstantReload", L"Instant reload", true},
     {O_JUMP, SEC_PLAYER, L"JumpHeight", L"Jump height \u00D7", false, 1, 20, L""},
     {O_JUMPS, SEC_PLAYER, L"Jumps", L"Jumps in a row", false, 1, 99, L""},
+    {O_SPEED, SEC_PLAYER, L"MoveSpeed", L"Movement speed \u00D7", false, 1, 10, L""},
     {O_DEAL, SEC_PLAYER, L"DamageDealt", L"Damage dealt \u00D7", false, 1, 1000, L""},
     {O_TAKE, SEC_PLAYER, L"DamageTaken", L"Damage taken", false, 0, 100, L"%"},
     {O_RELOAD, SEC_PLAYER, L"ReloadSpeed", L"Reload speed \u00D7", false, 1, 20, L""},
