@@ -10,6 +10,7 @@
 #include <tlhelp32.h>
 #include <string>
 #include <vector>
+#include <set>
 #include <functional>
 #include <algorithm>
 #include <unordered_map>
@@ -19,6 +20,8 @@
 #include "il2cpp_api.h"
 #include "loader_api.h"
 #include "ui_strings.h"
+
+static const wchar_t* VERSION = L"v0.14.0";
 
 // UI language: true = German texts from ui_strings.h, false = English.
 static bool g_uiDe = false;
@@ -397,7 +400,7 @@ static std::vector<Il2CppObject*> CollectionStacks(Il2CppObject* coll) {
 
 // 
 // ---------------------------------------------------------------- Data for the UI
-struct CollEntry { Il2CppObject* coll; std::wstring label; };
+struct CollEntry { Il2CppObject* coll; std::wstring label; std::wstring inventory; std::wstring section; int count; };
 struct StackEntry { Il2CppObject* stack; std::wstring name; std::wstring id; int amount; float dur = -1, maxDur = 0; };
 struct DefEntry { Il2CppObject* def; std::wstring name; std::wstring id; };
 
@@ -879,7 +882,8 @@ static std::wstring MT_LoadInventories(bool quiet = false) {
             size_t n = CollectionStacks(c).size();
             std::wstring label = prefix + owner + L"  \u203A  " + (cname.empty() ? T(L"(no name)") : cname) +
                                  L"  (" + std::to_wstring(n) + L")";
-            tmp.push_back({prio, {c, label}});
+            std::wstring shown = it != roles.end() ? L"\u2605 " + it->second.second + L" \u00B7 " + owner : owner;
+            tmp.push_back({prio, {c, label, shown, cname.empty() ? T(L"(no name)") : cname, (int)n}});
         }
     }
     std::sort(tmp.begin(), tmp.end(), [](const Tmp& a, const Tmp& b) {
@@ -1374,80 +1378,146 @@ static bool RunOnMain(std::function<void()> fn, UINT timeoutMs = 15000) {
 // ---------------------------------------------------------------- UI
 enum {
     ID_COLLS = 100, ID_ITEMS, ID_REFRESH, ID_AMOUNT, ID_SETAMOUNT, ID_DELETE,
-    ID_SEARCH, ID_DEFS, ID_ADDAMOUNT, ID_ADD, ID_STATUS, ID_COLLSEARCH, ID_DIAG, ID_RELOAD, ID_FIND, ID_REPAIR, ID_REPAIRALL, ID_LANG, ID_MACHINE, ID_KILLALL
+    ID_SEARCH, ID_DEFS, ID_ADDAMOUNT, ID_ADD, ID_COLLSEARCH, ID_DIAG, ID_RELOAD, ID_FIND, ID_REPAIR, ID_REPAIRALL, ID_LANG, ID_MACHINE, ID_KILLALL, ID_SECTION
 };
-static HWND g_wnd, hColls, hCollSearch, hItems, hAmount, hSearch, hDefs, hAddAmount, hStatus;
-static std::vector<int> g_defView;    // indices into g_defs shown by the filter
-static std::vector<int> g_collView;   // indices into g_colls shown by the filter
-static bool g_findActive = false;     // left list restricted to the locations of an item
-static HFONT g_font;
-static const UINT WM_TRAINER_STOP = WM_APP + 0x3B0;
+static const UINT WM_TRAINER_STOP = WM_APP + 0x3B0, WM_CHECK_SELECTION = WM_APP + 0x3B1;
+static HWND g_wnd, g_content, g_bar, hColls, hCollSearch, hItems, hAmount, hSearch, hDefs, hAddAmount, hStatus, hLang, hSection;
+static HWND hTitle, hSub, hNames, hCollsTitle, hItemsTitle, hItemsOf, hDefsTitle, hAmountLabel, hAddLabel, hMachineHead, hMachineHint, hZombieHead, hZombieHint;
+static bool g_findActive = false;     // inventory table restricted to the locations of an item
+static bool g_busy = false;           // a user action (or its message box) is in progress
+static bool g_programmatic = false;   // a table is being refilled by code, ignore selection events
+
+// Look: Windows 11 colors; sizes in pixels at 100 % display scaling, see S()
+static int g_dpi = 96;
+static int S(int v) { return MulDiv(v, g_dpi, 96); }
+static const COLORREF C_BG = RGB(243, 244, 246), C_CARD = RGB(255, 255, 255), C_LINE = RGB(223, 226, 231), C_TEXT = RGB(31, 35, 40),
+                      C_MUTED = RGB(98, 106, 116), C_ACCENT = RGB(0, 103, 192), C_ACCENT_DOWN = RGB(0, 78, 148), C_DOWN = RGB(217, 230, 244),
+                      C_ROW = RGB(248, 249, 251);
+static HBRUSH g_bgBrush, g_cardBrush;
+static HFONT g_font, g_fontBold, g_fontSec, g_fontTitle;
+static std::set<HWND> g_onBg, g_muted;    // controls on the window background / texts in grey
+static bool g_open = true;                // the section below the tables is unfolded
+static int g_scroll, g_contentH;
+struct Card { RECT r; int head; int line; };   // white area; head: height of its title row; line: x of a divider or 0
+static std::vector<Card> g_cards;
+static HRESULT(WINAPI* pSetWindowTheme)(HWND, LPCWSTR, LPCWSTR);
 
 static void ApplyUiLanguage(bool force = false);
 static void SetStatus(const std::wstring& s) { SetWindowTextW(hStatus, s.c_str()); }
-
 static std::wstring Lower(std::wstring s) { for (auto& ch : s) ch = towlower(ch); return s; }
-
 static std::wstring SearchText(HWND edit) {
     wchar_t q[128]; GetWindowTextW(edit, q, 128);
     return Lower(q);
 }
 
-static void FillColls() {
+// ---------------------------------------------------------------- Tables
+struct Table {
+    const wchar_t* key;               // name in the settings
+    std::vector<const wchar_t*> titles;
+    std::vector<double> share;        // width of each column as a share of the table width
+    HWND h = nullptr;
+    std::vector<int> view;            // entry shown in each row
+    std::vector<int> px;              // column widths set by the last layout
+};
+static Table g_tColls{L"Inventories", {L"Inventory", L"Section", L"Items"}, {0.60, 0.27, 0.12}};
+static Table g_tItems{L"Items", {L"Name", L"ID", L"Amount", L"Durability"}, {0.35, 0.23, 0.17, 0.24}};
+static Table g_tDefs{L"AddItems", {L"Name", L"ID"}, {0.47, 0.52}};
+
+static std::wstring CellText(const Table& t, int i, int col) {
+    if (&t == &g_tColls) {
+        const CollEntry& e = g_colls[i];
+        return col == 0 ? e.inventory : col == 1 ? e.section : std::to_wstring(e.count);
+    }
+    if (&t == &g_tDefs) {
+        const DefEntry& d = g_defs[i];
+        return col == 1 || d.name.empty() ? d.id : d.name;
+    }
+    const StackEntry& s = g_stacks[i];
+    if (col == 0) return s.name.empty() ? s.id : s.name;
+    if (col == 1) return s.id;
+    if (col == 2) return std::to_wstring(s.amount);
+    if (s.dur < 0) return L"";
+    if (s.maxDur <= 0) return std::to_wstring((int)(s.dur + 0.5f));
+    return std::to_wstring((int)(s.dur / s.maxDur * 100.0f + 0.5f)) + L" %  (" + std::to_wstring((int)(s.dur + 0.5f)) + L"/" +
+           std::to_wstring((int)(s.maxDur + 0.5f)) + L")";
+}
+
+static void SetHeaders(Table& t) {
+    for (int i = 0; i < (int)t.titles.size(); i++) {
+        std::wstring s = T(t.titles[i]);
+        LVCOLUMNW c{}; c.mask = LVCF_TEXT; c.pszText = (LPWSTR)s.c_str();
+        ListView_SetColumn(t.h, i, &c);
+    }
+}
+
+static int SelRow(const Table& t) { return ListView_GetNextItem(t.h, -1, LVNI_SELECTED); }
+static int SelEntry(const Table& t) {
+    int r = SelRow(t);
+    return r >= 0 && r < (int)t.view.size() ? t.view[r] : -1;
+}
+static void SelectRow(const Table& t, int row) {
+    if (row >= 0 && row < (int)t.view.size()) ListView_SetItemState(t.h, row, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+}
+
+// Shows the entries of t.view. Keeps the scroll position and selects the given entry without reporting it as a click.
+static void ShowRows(Table& t, int entry = -1) {
+    bool before = g_programmatic; g_programmatic = true;
+    int top = ListView_GetTopIndex(t.h);
+    SendMessageW(t.h, WM_SETREDRAW, FALSE, 0);
+    ListView_DeleteAllItems(t.h);
+    for (int r = 0; r < (int)t.view.size(); r++) {
+        LVITEMW it{}; it.mask = LVIF_TEXT; it.iItem = r; it.pszText = (LPWSTR)L"";
+        ListView_InsertItem(t.h, &it);
+        for (int c = 0; c < (int)t.titles.size(); c++) {
+            std::wstring s = CellText(t, t.view[r], c);
+            ListView_SetItemText(t.h, r, c, (LPWSTR)s.c_str());
+        }
+        if (t.view[r] == entry) SelectRow(t, r);
+    }
+    if (top > 0 && !t.view.empty()) {
+        RECT rc{}; ListView_GetItemRect(t.h, 0, &rc, LVIR_BOUNDS);
+        ListView_Scroll(t.h, 0, top * (rc.bottom - rc.top));
+    }
+    SendMessageW(t.h, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(t.h, nullptr, TRUE);
+    g_programmatic = before;
+}
+
+static int SelColl() { return SelEntry(g_tColls); }
+static int SelStack() { return SelEntry(g_tItems); }
+
+static void ShowItemsOf() {
+    int c = SelColl();
+    SetWindowTextW(hItemsOf, c < 0 ? T(L"Select an inventory on the left.") : (g_colls[c].inventory + L" \u203A " + g_colls[c].section).c_str());
+}
+static void FillColls(Il2CppObject* select = nullptr) {
     std::wstring q = SearchText(hCollSearch);
-    SendMessageW(hColls, LB_RESETCONTENT, 0, 0);
-    g_collView.clear();
+    int entry = -1;
+    g_tColls.view.clear();
     for (size_t i = 0; i < g_colls.size(); i++) {
         if (!q.empty() && Lower(g_colls[i].label).find(q) == std::wstring::npos) continue;
         if (g_findActive && std::none_of(g_found.begin(), g_found.end(), [&](auto& f) { return f.first == g_colls[i].coll; })) continue;
-        g_collView.push_back((int)i);
-        SendMessageW(hColls, LB_ADDSTRING, 0, (LPARAM)g_colls[i].label.c_str());
+        g_tColls.view.push_back((int)i);
+        if (select && g_colls[i].coll == select) entry = (int)i;
     }
+    ShowRows(g_tColls, entry);
+    ShowItemsOf();
 }
-
-static void FillItems() {
-    ListView_DeleteAllItems(hItems);
+static void FillItems(Il2CppObject* select = nullptr) {
+    int entry = -1;
+    g_tItems.view.clear();
     for (size_t i = 0; i < g_stacks.size(); i++) {
-        LVITEMW it{}; it.mask = LVIF_TEXT; it.iItem = (int)i;
-        const std::wstring& shown = g_stacks[i].name.empty() ? g_stacks[i].id : g_stacks[i].name;
-        it.pszText = (LPWSTR)shown.c_str();
-        ListView_InsertItem(hItems, &it);
-        ListView_SetItemText(hItems, (int)i, 1, (LPWSTR)g_stacks[i].id.c_str());
-        std::wstring a = std::to_wstring(g_stacks[i].amount);
-        ListView_SetItemText(hItems, (int)i, 2, (LPWSTR)a.c_str());
-        std::wstring z;
-        if (g_stacks[i].dur >= 0 && g_stacks[i].maxDur > 0)
-            z = std::to_wstring((int)(g_stacks[i].dur / g_stacks[i].maxDur * 100.0f + 0.5f)) + L" %  (" +
-                std::to_wstring((int)(g_stacks[i].dur + 0.5f)) + L"/" + std::to_wstring((int)(g_stacks[i].maxDur + 0.5f)) + L")";
-        else if (g_stacks[i].dur >= 0)
-            z = std::to_wstring((int)(g_stacks[i].dur + 0.5f));
-        ListView_SetItemText(hItems, (int)i, 3, (LPWSTR)z.c_str());
+        g_tItems.view.push_back((int)i);
+        if (select && g_stacks[i].stack == select) entry = (int)i;
     }
+    ShowRows(g_tItems, entry);
 }
-
-static std::wstring DefLabel(const DefEntry& d) {
-    return d.name.empty() ? d.id : d.name + L"  (" + d.id + L")";
-}
-
 static void FillDefs() {
     std::wstring q = SearchText(hSearch);
-    SendMessageW(hDefs, LB_RESETCONTENT, 0, 0);
-    g_defView.clear();
-    for (size_t i = 0; i < g_defs.size(); i++) {
-        std::wstring label = DefLabel(g_defs[i]);
-        if (!q.empty() && Lower(label).find(q) == std::wstring::npos) continue;
-        g_defView.push_back((int)i);
-        SendMessageW(hDefs, LB_ADDSTRING, 0, (LPARAM)label.c_str());
-    }
-}
-
-static int SelColl() {
-    int i = (int)SendMessageW(hColls, LB_GETCURSEL, 0, 0);
-    return (i >= 0 && i < (int)g_collView.size()) ? g_collView[i] : -1;
-}
-static int SelStack() {
-    int i = ListView_GetNextItem(hItems, -1, LVNI_SELECTED);
-    return (i >= 0 && i < (int)g_stacks.size()) ? i : -1;
+    g_tDefs.view.clear();
+    for (size_t i = 0; i < g_defs.size(); i++)
+        if (q.empty() || Lower(g_defs[i].name + L"  (" + g_defs[i].id + L")").find(q) != std::wstring::npos) g_tDefs.view.push_back((int)i);
+    ShowRows(g_tDefs);
 }
 
 static int ReadInt(HWND edit, bool& ok) {
@@ -1457,36 +1527,44 @@ static int ReadInt(HWND edit, bool& ok) {
     ok = end != b && *end == 0 && v >= 0 && v <= 1000000;
     return (int)v;
 }
+static void ShowAmount() {
+    int s = SelStack();
+    SetWindowTextW(hAmount, s >= 0 ? std::to_wstring(g_stacks[s].amount).c_str() : L"");
+}
+
+// Loads the items of the selected inventory. Keeps the selected item; if it is gone, the one that took its row is selected.
+static void ReloadStacks(bool keep = false) {
+    int c = SelColl(), s = SelStack(), row = SelRow(g_tItems);
+    Il2CppObject* stack = keep && s >= 0 ? g_stacks[s].stack : nullptr;
+    std::wstring msg;
+    if (c < 0) g_stacks.clear();
+    else {
+        Il2CppObject* coll = g_colls[c].coll;
+        RunOnMain([&] { msg = MT_LoadStacks(coll); });
+    }
+    FillItems(stack);
+    if (keep && SelRow(g_tItems) < 0) SelectRow(g_tItems, std::min(row, (int)g_tItems.view.size() - 1));
+    ShowAmount();
+    ShowItemsOf();
+}
 
 static void Refresh() {
+    int c = SelColl();
+    Il2CppObject* coll = c >= 0 ? g_colls[c].coll : nullptr;
     g_findActive = false;
     std::wstring msg;
     if (!RunOnMain([&] { msg = MT_LoadInventories(); })) msg = T(L"Game not responding (is it loading?).");
     ApplyUiLanguage();
-    FillColls(); FillDefs();
-    g_stacks.clear(); FillItems();
+    FillColls(coll); FillDefs();
+    ReloadStacks(true);
     SetStatus(msg);
 }
 
-static void ReloadStacks(int keepSel = -1) {
-    int c = SelColl();
-    if (c < 0) { g_stacks.clear(); FillItems(); return; }
-    std::wstring msg;
-    Il2CppObject* coll = g_colls[c].coll;
-    if (!RunOnMain([&] { msg = MT_LoadStacks(coll); })) msg = T(L"Game not responding.");
-    FillItems();
-    if (keepSel >= 0 && keepSel < (int)g_stacks.size())
-        ListView_SetItemState(hItems, keepSel, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
-    (void)msg;
-}
-
 // ---------------------------------------------------------------- Auto refresh
-// A timer reloads the item list every 2 s and the inventory list every 6 s.
+// A timer reloads the item table every 2 s and the inventory table every 6 s.
 // Selection and scroll position are kept; nothing is redrawn if nothing changed.
-static const UINT_PTR AUTO_TIMER = 1;
+static const UINT_PTR AUTO_TIMER = 1, START_TIMER = 2;
 static const UINT AUTO_INTERVAL_MS = 2000;
-static bool g_busy = false;          // a user action (or its message box) is in progress
-static bool g_programmatic = false;  // list is being refilled by code, ignore selection events
 static int g_autoTick = 0;
 
 static bool SameStacks(const std::vector<StackEntry>& a, const std::vector<StackEntry>& b) {
@@ -1497,260 +1575,491 @@ static bool SameStacks(const std::vector<StackEntry>& a, const std::vector<Stack
     return true;
 }
 
-static void RefillItemsKeepState(Il2CppObject* selStack) {
-    int top = ListView_GetTopIndex(hItems);
-    g_programmatic = true;
-    SendMessageW(hItems, WM_SETREDRAW, FALSE, 0);
-    FillItems();
-    for (size_t i = 0; i < g_stacks.size(); i++)
-        if (g_stacks[i].stack == selStack)
-            ListView_SetItemState(hItems, (int)i, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
-    if (top > 0 && !g_stacks.empty()) {
-        RECT rc{}; ListView_GetItemRect(hItems, 0, &rc, LVIR_BOUNDS);
-        ListView_Scroll(hItems, 0, top * (rc.bottom - rc.top));
-    }
-    SendMessageW(hItems, WM_SETREDRAW, TRUE, 0);
-    InvalidateRect(hItems, nullptr, TRUE);
-    g_programmatic = false;
-}
-
 static void AutoRefresh() {
     if (g_busy || !IsWindowVisible(g_wnd) || IsIconic(g_wnd)) return;
     g_busy = true;
-    // Inventory list (every 3rd tick)
+    // Inventories (every 3rd tick)
     if (++g_autoTick % 3 == 0) {
         int c = SelColl();
-        Il2CppObject* selColl = c >= 0 ? g_colls[c].coll : nullptr;
-        std::vector<std::wstring> before;
-        for (auto& e : g_colls) before.push_back(e.label);
+        Il2CppObject* coll = c >= 0 ? g_colls[c].coll : nullptr;
+        std::vector<CollEntry> before = g_colls;
+        size_t defs = g_defs.size();
         if (RunOnMain([&] { MT_LoadInventories(true); }, 3000)) {
             ApplyUiLanguage();
-            std::vector<std::wstring> after;
-            for (auto& e : g_colls) after.push_back(e.label);
-            if (before != after) {
-                int top = (int)SendMessageW(hColls, LB_GETTOPINDEX, 0, 0);
-                g_programmatic = true;
-                SendMessageW(hColls, WM_SETREDRAW, FALSE, 0);
-                FillColls();
-                for (size_t i = 0; i < g_collView.size(); i++)
-                    if (g_colls[g_collView[i]].coll == selColl) { SendMessageW(hColls, LB_SETCURSEL, i, 0); break; }
-                SendMessageW(hColls, LB_SETTOPINDEX, top, 0);
-                SendMessageW(hColls, WM_SETREDRAW, TRUE, 0);
-                InvalidateRect(hColls, nullptr, TRUE);
-                g_programmatic = false;
+            if (g_defs.size() != defs) FillDefs();
+            bool same = before.size() == g_colls.size();
+            for (size_t i = 0; same && i < before.size(); i++) same = before[i].coll == g_colls[i].coll && before[i].label == g_colls[i].label;
+            if (!same) {
+                FillColls(coll);
+                if (coll && SelColl() < 0) ReloadStacks();
             }
         }
     }
-    // Item list of the selected inventory (every tick)
+    // Items of the selected inventory (every tick)
     int c = SelColl();
     if (c >= 0) {
         int s = SelStack();
-        Il2CppObject* selStack = s >= 0 ? g_stacks[s].stack : nullptr;
+        Il2CppObject* stack = s >= 0 ? g_stacks[s].stack : nullptr;
         Il2CppObject* coll = g_colls[c].coll;
         std::vector<StackEntry> before = g_stacks;
-        if (RunOnMain([&] { MT_LoadStacks(coll); }, 3000) && !SameStacks(before, g_stacks))
-            RefillItemsKeepState(selStack);
+        if (RunOnMain([&] { MT_LoadStacks(coll); }, 3000) && !SameStacks(before, g_stacks)) FillItems(stack);
     }
     g_busy = false;
+}
+
+// ---------------------------------------------------------------- Layout and look
+// The window has two panels: the content, which scrolls if the window is too small, and the status bar at the bottom.
+// Controls get their places in Arrange(); nothing is placed in CreateControls().
+static HDWP g_dwp;
+static void Put(HWND h, int x, int y, int w, int ht) { if (g_dwp) g_dwp = DeferWindowPos(g_dwp, h, nullptr, x, y, w, ht, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW); }
+static void Put(int id, int x, int y, int w, int ht) { Put(GetDlgItem(g_content, id), x, y, w, ht); }
+static void Hide(HWND h) { if (g_dwp) g_dwp = DeferWindowPos(g_dwp, h, nullptr, 0, 0, 0, 0, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_HIDEWINDOW); }
+
+// Returns the height of everything for this width; places the controls only if apply is set.
+// tableH is the height of the inventory table; the other tables leave room for their buttons.
+static int Arrange(int cw, int tableH, bool apply) {
+    HDWP keep = g_dwp; if (!apply) g_dwp = nullptr;
+    std::vector<Card> cards;
+    const int M = S(16), P = S(18), G = S(14), HEAD = S(50), ROW = S(34), top = apply ? -g_scroll : 0;
+    int y = top;
+    // Title bar
+    int bx = cw - M;
+    for (int id : {(int)ID_RELOAD, (int)ID_DIAG, (int)ID_REFRESH}) { bx -= S(110); Put(id, bx, y + S(20), S(110), ROW); bx -= S(8); }
+    bx -= S(142); Put(hLang, bx, y + S(24), S(136), S(200));
+    if (cw >= S(960)) { bx -= S(66); Put(hNames, bx, y + S(28), S(60), S(20)); } else Hide(hNames);   // no room for the label in a narrow window
+    int tw = bx - M - S(12);
+    Put(hTitle, M + S(2), y + S(12), tw, S(32)); Put(hSub, M + S(3), y + S(44), tw, S(18));
+    y += S(74);
+    // Tables: three cards side by side, or the third one below the others in a narrow window
+    const bool wide = cw >= S(1080);
+    const int iw = cw - 2 * M, w0 = wide ? (iw - 2 * G) * 36 / 100 : (iw - G) / 2, w2 = wide ? iw - 2 * G - 2 * w0 : iw, x1 = M + w0 + G;
+    const int below = S(108), belowAdd = S(66), h2 = wide ? tableH : S(290);
+    cards.push_back({{M, y, M + w0, y + HEAD + tableH}, HEAD, 0});
+    Put(hCollsTitle, M + P, y + S(14), S(186), S(24));
+    Put(hCollSearch, M + S(210), y + S(13), w0 - S(210) - P, S(24));
+    Put(hColls, M + 1, y + HEAD + 1, w0 - 2, tableH - S(8));
+
+    cards.push_back({{x1, y, x1 + w0, y + HEAD + tableH}, HEAD, 0});
+    Put(hItemsTitle, x1 + P, y + S(14), S(60), S(24)); Put(hItemsOf, x1 + P + S(64), y + S(18), w0 - 2 * P - S(64), S(18));
+    Put(hItems, x1 + 1, y + HEAD + 1, w0 - 2, tableH - below);
+    {
+        int x = x1 + P, w = w0 - 2 * P, ry = y + HEAD + tableH - below + S(16), bw = (w - S(182) - S(8)) / 2, half = (w - S(8)) / 3;
+        Put(hAmountLabel, x, ry + S(8), S(96), S(20)); Put(hAmount, x + S(98), ry + S(5), S(74), S(24));
+        Put(ID_SETAMOUNT, x + S(182), ry, bw, ROW); Put(ID_DELETE, x + S(190) + bw, ry, w - S(190) - bw, ROW);
+        ry += ROW + S(8);
+        Put(ID_REPAIR, x, ry, half, ROW); Put(ID_REPAIRALL, x + half + S(8), ry, w - half - S(8), ROW);
+    }
+    int x2 = wide ? x1 + w0 + G : M, y2 = wide ? y : y + HEAD + tableH + G;
+    cards.push_back({{x2, y2, x2 + w2, y2 + HEAD + h2}, HEAD, 0});
+    Put(hDefsTitle, x2 + P, y2 + S(14), S(130), S(24));
+    { int sx = S(wide ? 152 : 210); Put(hSearch, x2 + sx, y2 + S(13), w2 - sx - P, S(24)); }
+    Put(hDefs, x2 + 1, y2 + HEAD + 1, w2 - 2, h2 - belowAdd);
+    {
+        int x = x2 + P, w = std::min(w2 - 2 * P, S(420)), ry = y2 + HEAD + h2 - belowAdd + S(16), bw = (w - S(144) - S(8)) / 2;
+        Put(hAddLabel, x, ry + S(8), S(60), S(20)); Put(hAddAmount, x + S(62), ry + S(5), S(72), S(24));
+        Put(ID_ADD, x + S(144), ry, bw, ROW); Put(ID_FIND, x + S(152) + bw, ry, w - S(152) - bw, ROW);
+    }
+    y = y2 + HEAD + h2 + G;
+    // Foldable section
+    {
+        const int head = S(48);
+        Card c{{M, y, cw - M, y + head}, head, 0};
+        Put(hSection, M + 1, y + 1, iw - 2, head - 2);
+        HWND all[] = {hMachineHead, hMachineHint, GetDlgItem(g_content, ID_MACHINE), hZombieHead, hZombieHint, GetDlgItem(g_content, ID_KILLALL)};
+        if (g_open) {
+            int half = iw / 2, b = y + head + S(16);
+            c.line = M + half;
+            for (int i = 0; i < 2; i++) {
+                int x = M + P + i * half, w = half - 2 * P;
+                Put(all[3 * i], x, b, w, S(22)); Put(all[3 * i + 1], x, b + S(26), w, S(20)); Put(all[3 * i + 2], x, b + S(56), std::min(S(210), w), S(38));
+            }
+            c.r.bottom += S(16) + S(56) + S(38) + S(20);
+        } else for (HWND h : all) Hide(h);
+        cards.push_back(c); y = c.r.bottom + S(12);
+    }
+    int total = y + S(4) - top;
+    if (apply) g_cards = cards; else g_dwp = keep;
+    return total;
+}
+
+// The columns fill the table and keep the proportions the user gave them.
+static void ReadColumns(Table& t) {
+    int sum = 0; for (int p : t.px) sum += p;
+    if (!sum) return;
+    double all = 0; for (double s : t.share) all += s;
+    for (size_t i = 0; i < t.px.size(); i++) {
+        int w = ListView_GetColumnWidth(t.h, (int)i);
+        if (w != t.px[i]) t.share[i] = w * all / sum;
+    }
+}
+static void FitColumns(Table& t) {
+    RECT rc; GetWindowRect(t.h, &rc);
+    int w = rc.right - rc.left - GetSystemMetrics(SM_CXVSCROLL) - S(2);
+    t.px.assign(t.share.size(), 0);
+    for (size_t i = 0; i < t.share.size(); i++) { t.px[i] = std::max(S(24), (int)(t.share[i] * w)); ListView_SetColumnWidth(t.h, (int)i, t.px[i]); }
+}
+
+static void Layout() {
+    static bool inside; if (!hSection || inside) return;
+    RECT rc; GetClientRect(g_wnd, &rc);
+    if (rc.right <= 0 || rc.bottom <= 0) return;              // minimized
+    inside = true;
+    int barH = S(46);
+    MoveWindow(g_bar, 0, rc.bottom - barH, rc.right, barH, TRUE);
+    MoveWindow(g_content, 0, 0, rc.right, std::max(0, (int)rc.bottom - barH), TRUE);
+    MoveWindow(hStatus, S(18), S(14), rc.right - S(36), S(20), TRUE);
+    int tableH = 0;
+    for (int pass = 0; pass < 2; pass++) {                    // the scroll bar takes width, so measure again once it shows
+        RECT cr; GetClientRect(g_content, &cr);
+        int fixed = Arrange(cr.right, 0, false);
+        tableH = std::max(S(300), (int)cr.bottom - fixed); g_contentH = fixed + tableH;
+        g_scroll = std::max(0, std::min(g_scroll, g_contentH - (int)cr.bottom));
+        SCROLLINFO si{}; si.cbSize = sizeof(si); si.fMask = SIF_RANGE | SIF_PAGE | SIF_POS; si.nMax = g_contentH - 1; si.nPage = (UINT)std::max(1L, cr.bottom); si.nPos = g_scroll;
+        SetScrollInfo(g_content, SB_VERT, &si, TRUE);
+    }
+    RECT cr; GetClientRect(g_content, &cr);
+    for (Table* t : {&g_tColls, &g_tItems, &g_tDefs}) ReadColumns(*t);
+    g_dwp = BeginDeferWindowPos(50);
+    Arrange(cr.right, tableH, true);
+    if (g_dwp) EndDeferWindowPos(g_dwp);
+    g_dwp = nullptr;
+    for (Table* t : {&g_tColls, &g_tItems, &g_tDefs}) FitColumns(*t);
+    RedrawWindow(g_content, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+    inside = false;
+}
+
+static void PaintPanel(HWND h, HDC dc) {
+    RECT r; GetClientRect(h, &r);
+    FillRect(dc, &r, h == g_bar ? g_cardBrush : g_bgBrush);
+    HPEN line = CreatePen(PS_SOLID, 1, C_LINE); HGDIOBJ op = SelectObject(dc, line);
+    if (h == g_bar) { MoveToEx(dc, 0, 0, nullptr); LineTo(dc, r.right, 0); }
+    else {
+        HGDIOBJ ob = SelectObject(dc, g_cardBrush);
+        for (auto& c : g_cards) {
+            RoundRect(dc, c.r.left, c.r.top, c.r.right, c.r.bottom, S(14), S(14));
+            if (c.r.bottom - c.r.top <= c.head + 2) continue;
+            MoveToEx(dc, c.r.left + 1, c.r.top + c.head, nullptr); LineTo(dc, c.r.right - 1, c.r.top + c.head);
+            if (c.line) { MoveToEx(dc, c.line, c.r.top + c.head + S(18), nullptr); LineTo(dc, c.line, c.r.bottom - S(18)); }
+        }
+        SelectObject(dc, ob);
+    }
+    SelectObject(dc, op); DeleteObject(line);
+}
+static void Scroll(int to) {
+    RECT cr; GetClientRect(g_content, &cr);
+    int old = g_scroll; g_scroll = std::max(0, std::min(to, g_contentH - (int)cr.bottom));
+    if (g_scroll != old) Layout();
+}
+static LRESULT CALLBACK PanelProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    switch (m) {
+    case WM_COMMAND: case WM_NOTIFY: case WM_DRAWITEM: return SendMessageW(g_wnd, m, wp, lp);
+    case WM_CTLCOLORSTATIC: case WM_CTLCOLORBTN: {
+        HWND c = (HWND)lp; bool bg = g_onBg.count(c) > 0;
+        SetBkColor((HDC)wp, bg ? C_BG : C_CARD); SetTextColor((HDC)wp, g_muted.count(c) ? C_MUTED : C_TEXT);
+        return (LRESULT)(bg ? g_bgBrush : g_cardBrush);
+    }
+    case WM_ERASEBKGND: return 1;
+    case WM_PRINTCLIENT: PaintPanel(h, (HDC)wp); return 0;
+    case WM_PAINT: {
+        PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps); RECT r; GetClientRect(h, &r);
+        HDC mem = CreateCompatibleDC(dc); HBITMAP bmp = CreateCompatibleBitmap(dc, std::max(1L, r.right), std::max(1L, r.bottom)); HGDIOBJ ob = SelectObject(mem, bmp);
+        PaintPanel(h, mem); BitBlt(dc, 0, 0, r.right, r.bottom, mem, 0, 0, SRCCOPY);
+        SelectObject(mem, ob); DeleteObject(bmp); DeleteDC(mem); EndPaint(h, &ps); return 0;
+    }
+    case WM_VSCROLL: {
+        SCROLLINFO si{}; si.cbSize = sizeof(si); si.fMask = SIF_ALL; GetScrollInfo(h, SB_VERT, &si); int p = g_scroll;
+        switch (LOWORD(wp)) {
+        case SB_LINEUP: p -= S(40); break; case SB_LINEDOWN: p += S(40); break;
+        case SB_PAGEUP: p -= (int)si.nPage; break; case SB_PAGEDOWN: p += (int)si.nPage; break;
+        case SB_THUMBTRACK: case SB_THUMBPOSITION: p = si.nTrackPos; break;
+        case SB_TOP: p = 0; break; case SB_BOTTOM: p = si.nMax; break;
+        }
+        Scroll(p); return 0;
+    }
+    case WM_MOUSEWHEEL: if (h == g_content) { Scroll(g_scroll - GET_WHEEL_DELTA_WPARAM(wp) * S(60) / WHEEL_DELTA); return 0; } break;
+    }
+    return DefWindowProcW(h, m, wp, lp);
+}
+
+// Rounded buttons: blue for the main actions, white for the rest; the title of the section has an arrow.
+static void DrawButton(DRAWITEMSTRUCT* d) {
+    int id = (int)d->CtlID; HDC dc = d->hDC; RECT r = d->rcItem;
+    bool down = d->itemState & ODS_SELECTED;
+    wchar_t text[128] = L""; GetWindowTextW(d->hwndItem, text, 128);
+    FillRect(dc, &r, g_onBg.count(d->hwndItem) ? g_bgBrush : g_cardBrush); SetBkMode(dc, TRANSPARENT);
+    if (id == ID_SECTION) {
+        if (down) {
+            HBRUSH b = CreateSolidBrush(C_DOWN); HGDIOBJ ob = SelectObject(dc, b), op = SelectObject(dc, GetStockObject(NULL_PEN));
+            RoundRect(dc, r.left + S(4), r.top + S(4), r.right - S(4) + 1, r.bottom - S(4) + 1, S(10), S(10)); SelectObject(dc, ob); SelectObject(dc, op); DeleteObject(b);
+        }
+        int cx = r.left + S(26), cy = (r.top + r.bottom) / 2, a = S(5);
+        POINT q[3];
+        if (g_open) { q[0] = {cx - a, cy - a / 2}; q[1] = {cx + a, cy - a / 2}; q[2] = {cx, cy + a / 2 + 1}; }
+        else { q[0] = {cx - a / 2, cy - a}; q[1] = {cx - a / 2, cy + a}; q[2] = {cx + a / 2 + 1, cy}; }
+        HBRUSH b = CreateSolidBrush(C_MUTED); HPEN n = CreatePen(PS_SOLID, 1, C_MUTED); HGDIOBJ ob = SelectObject(dc, b), op = SelectObject(dc, n);
+        Polygon(dc, q, 3); SelectObject(dc, ob); SelectObject(dc, op); DeleteObject(b); DeleteObject(n);
+        RECT t = r; t.left += S(44);
+        SelectObject(dc, g_fontSec); SetTextColor(dc, C_TEXT); DrawTextW(dc, text, -1, &t, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    } else {
+        bool on = id == ID_SETAMOUNT || id == ID_ADD || id == ID_MACHINE || id == ID_KILLALL;
+        COLORREF fill = on ? (down ? C_ACCENT_DOWN : C_ACCENT) : down ? C_DOWN : C_CARD;
+        HPEN pen = CreatePen(PS_SOLID, 1, on ? fill : RGB(200, 205, 212)); HBRUSH br = CreateSolidBrush(fill);
+        HGDIOBJ op = SelectObject(dc, pen), ob = SelectObject(dc, br);
+        RoundRect(dc, r.left, r.top, r.right, r.bottom, S(12), S(12));
+        SelectObject(dc, op); SelectObject(dc, ob); DeleteObject(pen); DeleteObject(br);
+        SelectObject(dc, on ? g_fontBold : g_font); SetTextColor(dc, on ? RGB(255, 255, 255) : C_TEXT);
+        RECT t = r; InflateRect(&t, -S(6), 0);
+        DrawTextW(dc, text, -1, &t, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    }
+    if ((d->itemState & ODS_FOCUS) && !(d->itemState & ODS_NOFOCUSRECT)) { RECT f = r; InflateRect(&f, -S(4), -S(4)); DrawFocusRect(dc, &f); }
 }
 
 // Controls with a translatable caption (English source text) for switching the UI language.
 static std::vector<std::pair<HWND, const wchar_t*>> g_captions;
 static bool g_appliedDe = false;
-static const wchar_t* kTitle = L"Survival Machine \u2013 Inventory Editor (v0.14.0)";
 
-static HWND MakeCtl(const wchar_t* cls, const wchar_t* text, DWORD style, int x, int y, int w, int h, int id, DWORD ex = 0) {
-    HWND c = CreateWindowExW(ex, cls, T(text), WS_CHILD | WS_VISIBLE | style, x, y, w, h, g_wnd, (HMENU)(INT_PTR)id, g_self, nullptr);
-    if (text && *text && wcscmp(cls, L"EDIT") != 0) g_captions.push_back({c, text});
-    SendMessageW(c, WM_SETFONT, (WPARAM)g_font, TRUE);
+static HWND MakeCtl(const wchar_t* cls, const wchar_t* text, DWORD style, int id = 0, HFONT font = nullptr, DWORD ex = 0, HWND parent = nullptr) {
+    HWND c = CreateWindowExW(ex, cls, L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | style, 0, 0, 10, 10, parent ? parent : g_content, (HMENU)(INT_PTR)id, g_self, nullptr);
+    if (*text) g_captions.push_back({c, text});
+    SendMessageW(c, WM_SETFONT, (WPARAM)(font ? font : g_font), TRUE);
     return c;
+}
+static HWND Label(const wchar_t* text, HFONT font = nullptr, bool muted = false) {
+    HWND h = MakeCtl(L"STATIC", text, SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS, 0, font);
+    if (muted) g_muted.insert(h);
+    return h;
+}
+static HWND Edit(int id, DWORD style) { return MakeCtl(L"EDIT", L"", style | ES_AUTOHSCROLL | WS_TABSTOP, id, nullptr, WS_EX_CLIENTEDGE); }
+static HWND Button(const wchar_t* text, int id) {
+    HWND h = MakeCtl(L"BUTTON", text, BS_OWNERDRAW | WS_TABSTOP, id);
+    return h;
+}
+static HWND MakeTable(Table& t, int id) {
+    t.h = MakeCtl(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_TABSTOP, id);
+    if (pSetWindowTheme) pSetWindowTheme(t.h, L"Explorer", nullptr);
+    ListView_SetExtendedListViewStyle(t.h, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
+    for (int i = 0; i < (int)t.titles.size(); i++) {
+        LVCOLUMNW c{}; c.mask = LVCF_WIDTH; c.cx = 50;
+        ListView_InsertColumn(t.h, i, &c);
+    }
+    return t.h;
+}
+
+static void CreateControls() {
+    hTitle = Label(L"Survival Machine Trainer", g_fontTitle);
+    hSub = Label(L"", nullptr, true); SetWindowTextW(hSub, (std::wstring(L"Survival Machine \u00B7 ") + VERSION).c_str());
+    hNames = MakeCtl(L"STATIC", L"Names:", SS_RIGHT);
+    hLang = MakeCtl(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, ID_LANG);
+    for (HWND h : {hTitle, hSub, hNames, Button(L"Refresh", ID_REFRESH), Button(L"Diagnostics", ID_DIAG), Button(L"Reload", ID_RELOAD)}) g_onBg.insert(h);
+
+    hCollsTitle = Label(L"Inventories and storage", g_fontSec);
+    hCollSearch = Edit(ID_COLLSEARCH, 0);
+    hColls = MakeTable(g_tColls, ID_COLLS);
+
+    hItemsTitle = Label(L"Items", g_fontSec); hItemsOf = Label(L"", nullptr, true);
+    hItems = MakeTable(g_tItems, ID_ITEMS);
+    hAmountLabel = Label(L"New amount:"); hAmount = Edit(ID_AMOUNT, ES_NUMBER);
+    Button(L"Set amount", ID_SETAMOUNT); Button(L"Delete", ID_DELETE);
+    Button(L"Repair", ID_REPAIR); Button(L"Repair all in this inventory", ID_REPAIRALL);
+
+    hDefsTitle = Label(L"Add items", g_fontSec);
+    hSearch = Edit(ID_SEARCH, 0);
+    hDefs = MakeTable(g_tDefs, ID_DEFS);
+    hAddLabel = Label(L"Amount:"); hAddAmount = Edit(ID_ADDAMOUNT, ES_NUMBER); SetWindowTextW(hAddAmount, L"1");
+    Button(L"Add", ID_ADD); Button(L"Find", ID_FIND);
+
+    hMachineHead = Label(L"Machine", g_fontBold); hMachineHint = Label(L"Repairs all damaged parts without using material.", nullptr, true);
+    Button(L"Repair machine", ID_MACHINE);
+    hZombieHead = Label(L"Zombies", g_fontBold); hZombieHint = Label(L"Kills all zombies nearby and credits them to you.", nullptr, true);
+    Button(L"Kill all zombies", ID_KILLALL);
+    hStatus = MakeCtl(L"STATIC", L"", SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS, 0, nullptr, 0, g_bar);
+    hSection = Button(L"Machine and zombies", ID_SECTION);
+    ApplyUiLanguage(true);
 }
 
 static void ApplyUiLanguage(bool force) {
     if (!force && g_appliedDe == g_uiDe) return;
     g_appliedDe = g_uiDe;
     for (auto& c : g_captions) SetWindowTextW(c.first, T(c.second));
-    SetWindowTextW(g_wnd, T(kTitle));
-    const wchar_t* cols[] = {L"Name", L"ID", L"Amount", L"Durability"};
-    for (int i = 0; i < 4; i++) {
-        LVCOLUMNW col{}; col.mask = LVCF_TEXT; col.pszText = (LPWSTR)T(cols[i]);
-        ListView_SetColumn(hItems, i, &col);
+    SendMessageW(hCollSearch, EM_SETCUEBANNER, TRUE, (LPARAM)T(L"Search \u2026"));
+    SendMessageW(hSearch, EM_SETCUEBANNER, TRUE, (LPARAM)T(L"Search name or ID \u2026"));
+    for (Table* t : {&g_tColls, &g_tItems, &g_tDefs}) SetHeaders(*t);
+    int sel = (int)SendMessageW(hLang, CB_GETCURSEL, 0, 0);
+    SendMessageW(hLang, CB_RESETCONTENT, 0, 0);
+    for (const wchar_t* t : {L"As in game", L"German", L"English"}) SendMessageW(hLang, CB_ADDSTRING, 0, (LPARAM)T(t));
+    SendMessageW(hLang, CB_SETCURSEL, sel < 0 ? 0 : sel, 0);
+    ShowItemsOf();
+    RedrawWindow(g_content, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+}
+
+// ---------------------------------------------------------------- Actions
+struct BusyGuard { bool prev; BusyGuard() : prev(g_busy) { g_busy = true; } ~BusyGuard() { g_busy = prev; } };
+
+static void ChangeStack(bool remove) {
+    int c = SelColl(), s = SelStack();
+    if (c < 0 || s < 0) { SetStatus(T(L"Please select an inventory and an item first.")); return; }
+    Il2CppObject* coll = g_colls[c].coll; Il2CppObject* st = g_stacks[s].stack;
+    std::wstring res;
+    if (remove) {
+        std::wstring q = T(L"Really delete \u201C") + CellText(g_tItems, s, 0) + T(L"\u201D from this inventory?");
+        if (MessageBoxW(g_wnd, q.c_str(), T(L"Delete item"), MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+        if (!RunOnMain([&] { res = MT_Delete(coll, st); })) res = T(L"Game not responding.");
+    } else {
+        bool ok; int v = ReadInt(hAmount, ok);
+        if (!ok) { SetStatus(T(L"Please enter a number between 0 and 1,000,000.")); return; }
+        if (!RunOnMain([&] { res = (v == 0) ? MT_Delete(coll, st) : MT_SetAmount(coll, st, v); })) res = T(L"Game not responding.");
     }
-    if (HWND cb = GetDlgItem(g_wnd, ID_LANG)) {
-        int sel = (int)SendMessageW(cb, CB_GETCURSEL, 0, 0);
-        SendMessageW(cb, CB_RESETCONTENT, 0, 0);
-        for (const wchar_t* t : {L"As in game", L"German", L"English"}) SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)T(t));
-        SendMessageW(cb, CB_SETCURSEL, sel < 0 ? 0 : sel, 0);
-    }
-    InvalidateRect(g_wnd, nullptr, TRUE);
+    ReloadStacks(true);
+    SetStatus(res);
+}
+static void RepairItems(bool all) {
+    int c = SelColl(), s = SelStack();
+    if (c < 0) { SetStatus(T(L"Please select an inventory first.")); return; }
+    if (!all && s < 0) { SetStatus(T(L"Please select an item.")); return; }
+    Il2CppObject* coll = g_colls[c].coll;
+    Il2CppObject* stack = all ? nullptr : g_stacks[s].stack;
+    std::wstring res;
+    if (!RunOnMain([&] { res = MT_Repair(coll, stack); })) res = T(L"Game not responding.");
+    ReloadStacks(true);
+    SetStatus(res);
+}
+static void AddItem() {
+    int c = SelColl(), d = SelEntry(g_tDefs);
+    if (c < 0 || d < 0) { SetStatus(T(L"Please select an inventory on the left and an item on the right.")); return; }
+    bool ok; int v = ReadInt(hAddAmount, ok);
+    if (!ok || v == 0) { SetStatus(T(L"Please enter an amount between 1 and 1,000,000.")); return; }
+    Il2CppObject* coll = g_colls[c].coll; Il2CppObject* def = g_defs[d].def;
+    std::wstring res;
+    if (!RunOnMain([&] { res = MT_AddNew(coll, def, v); })) res = T(L"Game not responding.");
+    ReloadStacks(true);
+    SetStatus(res);
+}
+static void FindItem() {
+    int d = SelEntry(g_tDefs);
+    if (d < 0) { SetStatus(T(L"Please select an item on the right.")); return; }
+    Il2CppObject* def = g_defs[d].def;
+    std::wstring res;
+    if (!RunOnMain([&] { res = MT_Find(def); }, 60000)) res = T(L"Game not responding.");
+    g_findActive = !g_found.empty();
+    SetWindowTextW(hCollSearch, L"");
+    FillColls(); ReloadStacks();
+    SetStatus(res);
+}
+static void ChooseNames() {
+    int lang = (int)SendMessageW(hLang, CB_GETCURSEL, 0, 0);
+    int c = SelColl();
+    Il2CppObject* coll = c >= 0 ? g_colls[c].coll : nullptr;
+    SetStatus(T(L"Loading names \u2026"));
+    std::wstring res;
+    if (!RunOnMain([&] { res = MT_SetLanguage(lang); }, 60000)) res = T(L"Game not responding.");
+    g_findActive = false;
+    ApplyUiLanguage();
+    FillColls(coll); FillDefs(); ReloadStacks(true);
+    SetStatus(res);
 }
 
 static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
-    case WM_CREATE: {
+    case WM_CREATE:
         g_wnd = h;
-        MakeCtl(L"STATIC", L"Inventories and storage (search):", 0, 10, 10, 300, 18, 0);
-        hCollSearch = MakeCtl(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, 10, 30, 300, 24, ID_COLLSEARCH);
-        hColls = MakeCtl(L"LISTBOX", L"", WS_BORDER | WS_VSCROLL | WS_HSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_TABSTOP, 10, 60, 300, 400, ID_COLLS);
-        SendMessageW(hColls, LB_SETHORIZONTALEXTENT, 700, 0);
-        MakeCtl(L"BUTTON", L"Refresh", BS_PUSHBUTTON | WS_TABSTOP, 10, 468, 100, 28, ID_REFRESH);
-        MakeCtl(L"BUTTON", L"Diagnostics", BS_PUSHBUTTON | WS_TABSTOP, 114, 468, 84, 28, ID_DIAG);
-        MakeCtl(L"BUTTON", L"Reload", BS_PUSHBUTTON | WS_TABSTOP, 202, 468, 90, 28, ID_RELOAD);
-
-        MakeCtl(L"STATIC", L"Items:", 0, 320, 10, 200, 18, 0);
-        MakeCtl(L"STATIC", L"Names:", 0, 580, 10, 50, 18, 0);
-        {
-            HWND cb = MakeCtl(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 630, 5, 130, 200, ID_LANG);
-            SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)T(L"As in game"));
-            SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)T(L"German"));
-            SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)T(L"English"));
-            SendMessageW(cb, CB_SETCURSEL, 0, 0);
-        }
-        hItems = MakeCtl(WC_LISTVIEWW, L"", WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_TABSTOP, 320, 30, 440, 358, ID_ITEMS);
-        ListView_SetExtendedListViewStyle(hItems, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
-        LVCOLUMNW col{}; col.mask = LVCF_TEXT | LVCF_WIDTH;
-        col.pszText = (LPWSTR)T(L"Name"); col.cx = 150; ListView_InsertColumn(hItems, 0, &col);
-        col.pszText = (LPWSTR)T(L"ID"); col.cx = 105; ListView_InsertColumn(hItems, 1, &col);
-        col.pszText = (LPWSTR)T(L"Amount"); col.cx = 52; ListView_InsertColumn(hItems, 2, &col);
-        col.pszText = (LPWSTR)T(L"Durability"); col.cx = 110; ListView_InsertColumn(hItems, 3, &col);
-        MakeCtl(L"BUTTON", L"Repair", BS_PUSHBUTTON | WS_TABSTOP, 320, 394, 140, 28, ID_REPAIR);
-        MakeCtl(L"BUTTON", L"Repair all in this inventory", BS_PUSHBUTTON | WS_TABSTOP, 466, 394, 294, 28, ID_REPAIRALL);
-        MakeCtl(L"STATIC", L"New amount:", 0, 320, 432, 80, 18, 0);
-        hAmount = MakeCtl(L"EDIT", L"", WS_BORDER | ES_NUMBER | WS_TABSTOP, 400, 428, 80, 24, ID_AMOUNT);
-        MakeCtl(L"BUTTON", L"Set amount", BS_PUSHBUTTON | WS_TABSTOP, 488, 426, 120, 28, ID_SETAMOUNT);
-        MakeCtl(L"BUTTON", L"Delete", BS_PUSHBUTTON | WS_TABSTOP, 616, 426, 144, 28, ID_DELETE);
-
-        MakeCtl(L"STATIC", L"Add item (search name or ID):", 0, 770, 10, 250, 18, 0);
-        hSearch = MakeCtl(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, 770, 30, 250, 24, ID_SEARCH);
-        hDefs = MakeCtl(L"LISTBOX", L"", WS_BORDER | WS_VSCROLL | WS_HSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_TABSTOP, 770, 60, 250, 360, ID_DEFS);
-        SendMessageW(hDefs, LB_SETHORIZONTALEXTENT, 600, 0);
-        MakeCtl(L"STATIC", L"Amount:", 0, 770, 432, 46, 18, 0);
-        hAddAmount = MakeCtl(L"EDIT", L"1", WS_BORDER | ES_NUMBER | WS_TABSTOP, 816, 428, 56, 24, ID_ADDAMOUNT);
-        MakeCtl(L"BUTTON", L"Add", BS_PUSHBUTTON | WS_TABSTOP, 878, 426, 82, 28, ID_ADD);
-        MakeCtl(L"BUTTON", L"Find", BS_PUSHBUTTON | WS_TABSTOP, 964, 426, 56, 28, ID_FIND);
-
-        MakeCtl(L"BUTTON", L"Repair machine", BS_PUSHBUTTON | WS_TABSTOP, 10, 506, 140, 28, ID_MACHINE);
-        MakeCtl(L"BUTTON", L"Kill all zombies", BS_PUSHBUTTON | WS_TABSTOP, 156, 506, 136, 28, ID_KILLALL);
-        hStatus = MakeCtl(L"STATIC", L"", SS_LEFT, 302, 474, 718, 60, ID_STATUS);
-        PostMessageW(h, WM_COMMAND, ID_REFRESH, 0);
+        g_content = CreateWindowExW(WS_EX_CONTROLPARENT, L"SMTrainerPanel", L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_CLIPCHILDREN, 0, 0, 10, 10, h, nullptr, g_self, nullptr);
+        g_bar = CreateWindowExW(WS_EX_CONTROLPARENT, L"SMTrainerPanel", L"", WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN, 0, 0, 10, 10, h, nullptr, g_self, nullptr);
+        CreateControls();
+        SetTimer(h, START_TIMER, 100, nullptr);
         SetTimer(h, AUTO_TIMER, AUTO_INTERVAL_MS, nullptr);
         return 0;
+    case WM_SIZE: Layout(); return 0;
+    case WM_GETMINMAXINFO: {
+        MINMAXINFO* mm = (MINMAXINFO*)lp; MONITORINFO mi{}; mi.cbSize = sizeof(mi);
+        int w = S(840), ht = S(480);
+        if (GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi)) { w = std::min(w, (int)(mi.rcWork.right - mi.rcWork.left)); ht = std::min(ht, (int)(mi.rcWork.bottom - mi.rcWork.top)); }
+        mm->ptMinTrackSize = {w, ht};
+        return 0;
     }
+    case WM_DRAWITEM: DrawButton((DRAWITEMSTRUCT*)lp); return TRUE;
     case WM_TIMER:
+        if (wp == START_TIMER) { KillTimer(h, START_TIMER); BusyGuard busy; Refresh(); }
         if (wp == AUTO_TIMER) AutoRefresh();
+        return 0;
+    case WM_CHECK_SELECTION:          // a click below the last row removes the selection
+        if (SelColl() < 0) { ReloadStacks(); SetStatus(L""); }
         return 0;
     case WM_NOTIFY: {
         NMHDR* n = (NMHDR*)lp;
-        if (n->idFrom == ID_ITEMS && n->code == LVN_ITEMCHANGED && !g_programmatic) {
-            int s = SelStack();
-            if (s >= 0) SetWindowTextW(hAmount, std::to_wstring(g_stacks[s].amount).c_str());
+        Table* t = n->hwndFrom == hColls ? &g_tColls : n->hwndFrom == hItems ? &g_tItems : n->hwndFrom == hDefs ? &g_tDefs : nullptr;
+        if (!t || !n->hwndFrom) break;
+        if (n->code == LVN_ITEMCHANGED && !g_programmatic) {
+            NMLISTVIEW* v = (NMLISTVIEW*)lp;
+            bool is = v->uNewState & LVIS_SELECTED, was = v->uOldState & LVIS_SELECTED;
+            if (!(v->uChanged & LVIF_STATE) || is == was) return 0;
+            if (t == &g_tItems) ShowAmount();
+            if (t == &g_tColls && is) { BusyGuard busy; ReloadStacks(); SetStatus(L""); }
+            if (t == &g_tColls && !is) PostMessageW(h, WM_CHECK_SELECTION, 0, 0);
+            return 0;
         }
-        return 0;
+        if (n->code == NM_CUSTOMDRAW) {
+            NMLVCUSTOMDRAW* d = (NMLVCUSTOMDRAW*)lp;
+            if (d->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+            if (d->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) { d->clrText = C_TEXT; d->clrTextBk = d->nmcd.dwItemSpec % 2 ? C_ROW : C_CARD; }
+            return CDRF_DODEFAULT;
+        }
+        break;
     }
     case WM_COMMAND: {
         if (g_programmatic) return 0;
-        struct BusyGuard { bool prev; BusyGuard() : prev(g_busy) { g_busy = true; } ~BusyGuard() { g_busy = prev; } } busyGuard;
-        int id = LOWORD(wp), code = HIWORD(wp);
-        if (id == ID_REFRESH) { Refresh(); return 0; }
-        if (id == ID_RELOAD) { SetStatus(T(L"Reloading editor \u2026")); g_api->RequestReload(); return 0; }
-        if (id == ID_DIAG) {
+        BusyGuard busy;
+        int code = HIWORD(wp);
+        switch (LOWORD(wp)) {
+        case ID_REFRESH: Refresh(); break;
+        case ID_RELOAD: SetStatus(T(L"Reloading editor \u2026")); g_api->RequestReload(); break;
+        case ID_DIAG: {
             SetStatus(T(L"Running diagnostics \u2026"));
             std::wstring res;
             if (!RunOnMain([&] { res = MT_Diagnose(); }, 120000)) res = T(L"Game not responding.");
             SetStatus(res);
-            return 0;
+            break;
         }
-        if (id == ID_COLLS && code == LBN_SELCHANGE) { SetWindowTextW(hAmount, L""); ReloadStacks(); SetStatus(L""); return 0; }
-        if (id == ID_COLLSEARCH && code == EN_CHANGE) { FillColls(); g_stacks.clear(); FillItems(); return 0; }
-        if (id == ID_SEARCH && code == EN_CHANGE) { FillDefs(); return 0; }
-        if (id == ID_SETAMOUNT || id == ID_DELETE) {
-            int c = SelColl(), s = SelStack();
-            if (c < 0 || s < 0) { SetStatus(T(L"Please select an inventory and an item first.")); return 0; }
-            Il2CppObject* coll = g_colls[c].coll; Il2CppObject* st = g_stacks[s].stack;
+        case ID_COLLSEARCH: if (code == EN_CHANGE) { FillColls(); ReloadStacks(); } break;
+        case ID_SEARCH: if (code == EN_CHANGE) FillDefs(); break;
+        case ID_SETAMOUNT: ChangeStack(false); break;
+        case ID_DELETE: ChangeStack(true); break;
+        case ID_REPAIR: RepairItems(false); break;
+        case ID_REPAIRALL: RepairItems(true); break;
+        case ID_ADD: AddItem(); break;
+        case ID_FIND: FindItem(); break;
+        case ID_LANG: if (code == CBN_SELCHANGE) ChooseNames(); break;
+        case ID_MACHINE: case ID_KILLALL: {
             std::wstring res;
-            if (id == ID_SETAMOUNT) {
-                bool ok; int v = ReadInt(hAmount, ok);
-                if (!ok) { SetStatus(T(L"Please enter a number between 0 and 1,000,000.")); return 0; }
-                if (!RunOnMain([&] { res = (v == 0) ? MT_Delete(coll, st) : MT_SetAmount(coll, st, v); })) res = T(L"Game not responding.");
-            } else {
-                const std::wstring& nm = g_stacks[s].name.empty() ? g_stacks[s].id : g_stacks[s].name;
-                std::wstring q = T(L"Really delete \u201C") + nm + T(L"\u201D from this inventory?");
-                if (MessageBoxW(h, q.c_str(), T(L"Delete item"), MB_YESNO | MB_ICONQUESTION) != IDYES) return 0;
-                if (!RunOnMain([&] { res = MT_Delete(coll, st); })) res = T(L"Game not responding.");
-            }
-            ReloadStacks(s);
-            SetStatus(res);
-            return 0;
+            bool ok = LOWORD(wp) == ID_MACHINE ? RunOnMain([&] { res = MT_RepairMachine(); }, 30000)
+                                               : RunOnMain([&] { res = MT_KillAllZombies(); }, 30000);
+            SetStatus(ok ? res : T(L"Game not responding."));
+            break;
         }
-        if (id == ID_LANG && code == CBN_SELCHANGE) {
-            int lang = (int)SendMessageW((HWND)lp, CB_GETCURSEL, 0, 0);
-            SetStatus(T(L"Loading names \u2026"));
-            std::wstring res;
-            if (!RunOnMain([&] { res = MT_SetLanguage(lang); }, 60000)) res = T(L"Game not responding.");
-            g_findActive = false;
-            ApplyUiLanguage();
-            FillColls(); FillDefs(); g_stacks.clear(); FillItems();
-            SetStatus(res);
-            return 0;
+        case ID_SECTION:
+            g_open = !g_open;
+            Layout();
+            break;
+        case IDOK:                    // Enter in an amount field
+            if (GetFocus() == hAmount) ChangeStack(false);
+            else if (GetFocus() == hAddAmount) AddItem();
+            break;
+        case IDCANCEL:                // Esc in a search field
+            if (GetFocus() == hSearch || GetFocus() == hCollSearch) { SetWindowTextW(GetFocus(), L""); if (GetFocus() == hSearch) FillDefs(); else { FillColls(); ReloadStacks(); } }
+            break;
         }
-        if (id == ID_MACHINE || id == ID_KILLALL) {
-            std::wstring res;
-            bool ok = id == ID_MACHINE ? RunOnMain([&] { res = MT_RepairMachine(); }, 30000)
-                                       : RunOnMain([&] { res = MT_KillAllZombies(); }, 30000);
-            if (!ok) res = T(L"Game not responding.");
-            SetStatus(res);
-            return 0;
-        }
-        if (id == ID_REPAIR || id == ID_REPAIRALL) {
-            int c = SelColl(), st = SelStack();
-            if (c < 0) { SetStatus(T(L"Please select an inventory first.")); return 0; }
-            if (id == ID_REPAIR && st < 0) { SetStatus(T(L"Please select an item.")); return 0; }
-            Il2CppObject* coll = g_colls[c].coll;
-            Il2CppObject* stack = id == ID_REPAIR ? g_stacks[st].stack : nullptr;
-            std::wstring res;
-            if (!RunOnMain([&] { res = MT_Repair(coll, stack); })) res = T(L"Game not responding.");
-            ReloadStacks(st);
-            SetStatus(res);
-            return 0;
-        }
-        if (id == ID_FIND) {
-            int d = (int)SendMessageW(hDefs, LB_GETCURSEL, 0, 0);
-            if (d < 0 || d >= (int)g_defView.size()) { SetStatus(T(L"Please select an item on the right.")); return 0; }
-            Il2CppObject* def = g_defs[g_defView[d]].def;
-            std::wstring res;
-            if (!RunOnMain([&] { res = MT_Find(def); }, 60000)) res = T(L"Game not responding.");
-            g_findActive = !g_found.empty();
-            SetWindowTextW(hCollSearch, L"");
-            FillColls(); g_stacks.clear(); FillItems();
-            SetStatus(res);
-            return 0;
-        }
-        if (id == ID_ADD) {
-            int c = SelColl();
-            int d = (int)SendMessageW(hDefs, LB_GETCURSEL, 0, 0);
-            if (c < 0 || d < 0 || d >= (int)g_defView.size()) { SetStatus(T(L"Please select an inventory on the left and an item on the right.")); return 0; }
-            bool ok; int v = ReadInt(hAddAmount, ok);
-            if (!ok || v == 0) { SetStatus(T(L"Please enter an amount between 1 and 1,000,000.")); return 0; }
-            Il2CppObject* coll = g_colls[c].coll; Il2CppObject* def = g_defs[g_defView[d]].def;
-            std::wstring res;
-            if (!RunOnMain([&] { res = MT_AddNew(coll, def, v); })) res = T(L"Game not responding.");
-            ReloadStacks();
-            SetStatus(res);
-            return 0;
-        }
-        break;
+        return 0;
     }
+    case WM_CLOSE:
+        ShowWindow(h, SW_HIDE);   // Trainer stays loaded; starting SMTrainer.exe again shows the window.
+        return 0;
     case WM_TRAINER_STOP: {
-        RECT wr; if (GetWindowRect(h, &wr)) { g_api->winX = wr.left; g_api->winY = wr.top; }
+        RECT wr; if (!IsIconic(h) && !IsZoomed(h) && GetWindowRect(h, &wr)) { g_api->winX = wr.left; g_api->winY = wr.top; }
         DestroyWindow(h);
         return 0;
     }
     case WM_DESTROY:
-        KillTimer(h, AUTO_TIMER);
+        KillTimer(h, AUTO_TIMER); KillTimer(h, START_TIMER);
         PostQuitMessage(0);
-        return 0;
-    case WM_CLOSE:
-        ShowWindow(h, SW_HIDE);   // Trainer stays loaded; starting SMTrainer.exe again shows the window.
         return 0;
     }
     return DefWindowProcW(h, msg, wp, lp);
@@ -1759,31 +2068,55 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 static HANDLE g_uiThread;
 static DWORD g_uiThreadId;
 
+// The game does not use the modern look for its own windows. An activation context gives this thread version 6 of the
+// common controls, which draws lists and fields like current Windows; the manifest is a resource of this DLL.
 static DWORD WINAPI UiThread(LPVOID ready) {
-    INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_LISTVIEW_CLASSES};
-    InitCommonControlsEx(&icc);
+    wchar_t self[MAX_PATH] = L""; GetModuleFileNameW(g_self, self, MAX_PATH);
+    ACTCTXW ac{}; ac.cbSize = sizeof(ac); ac.dwFlags = ACTCTX_FLAG_HMODULE_VALID | ACTCTX_FLAG_RESOURCE_NAME_VALID;
+    ac.hModule = g_self; ac.lpSource = self; ac.lpResourceName = MAKEINTRESOURCEW(2);
+    HANDLE actx = CreateActCtxW(&ac); ULONG_PTR cookie = 0;
+    if (actx != INVALID_HANDLE_VALUE) ActivateActCtx(actx, &cookie); else Log("Modern look not available (%lu)", GetLastError());
+    HMODULE cc = LoadLibraryW(L"comctl32.dll"), ux = LoadLibraryW(L"uxtheme.dll");
+    auto init = (BOOL(WINAPI*)(const INITCOMMONCONTROLSEX*))(void*)GetProcAddress(cc, "InitCommonControlsEx");
+    if (ux) pSetWindowTheme = (decltype(pSetWindowTheme))(void*)GetProcAddress(ux, "SetWindowTheme");
+    INITCOMMONCONTROLSEX ic{sizeof(ic), ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES};
+    if (init) init(&ic);
+    { HDC dc = GetDC(nullptr); g_dpi = GetDeviceCaps(dc, LOGPIXELSY); ReleaseDC(nullptr, dc); }
     NONCLIENTMETRICSW ncm{}; ncm.cbSize = sizeof(ncm);
     SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0);
-    g_font = CreateFontIndirectW(&ncm.lfMessageFont);
+    LOGFONTW lf = ncm.lfMessageFont; g_font = CreateFontIndirectW(&lf);
+    lf.lfWeight = FW_SEMIBOLD; g_fontBold = CreateFontIndirectW(&lf);
+    lf.lfHeight = lf.lfHeight * 5 / 4; g_fontSec = CreateFontIndirectW(&lf);
+    lf.lfHeight = ncm.lfMessageFont.lfHeight * 2; g_fontTitle = CreateFontIndirectW(&lf);
+    g_bgBrush = CreateSolidBrush(C_BG); g_cardBrush = CreateSolidBrush(C_CARD);
 
     WNDCLASSW wc{};
     wc.lpfnWndProc = TrainerProc; wc.hInstance = g_self; wc.lpszClassName = L"SMTrainerWnd";
-    wc.hCursor = LoadCursor(nullptr, IDC_ARROW); wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+    wc.hCursor = LoadCursor(nullptr, IDC_ARROW); wc.hbrBackground = g_bgBrush;
     RegisterClassW(&wc);
-    RECT r{0, 0, 1030, 548};
-    AdjustWindowRect(&r, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, FALSE);
-    HWND w = CreateWindowExW(0, L"SMTrainerWnd", T(kTitle),
-                             WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-                             g_api->winX, g_api->winY, r.right - r.left, r.bottom - r.top, nullptr, nullptr, g_self, nullptr);
-    ShowWindow(w, SW_SHOW);
-    SetForegroundWindow(w);
+    WNDCLASSW pc{};
+    pc.lpfnWndProc = PanelProc; pc.hInstance = g_self; pc.lpszClassName = L"SMTrainerPanel"; pc.hCursor = wc.hCursor;
+    RegisterClassW(&pc);
+    int w = S(1360), ht = S(860);
+    RECT at{g_api->winX, g_api->winY, g_api->winX + w, g_api->winY + ht};
+    MONITORINFO mi{}; mi.cbSize = sizeof(mi);
+    if (GetMonitorInfoW(MonitorFromRect(&at, MONITOR_DEFAULTTONEAREST), &mi)) {   // never larger than the screen, and all of it visible
+        RECT& a = mi.rcWork; w = std::min(w, (int)(a.right - a.left)); ht = std::min(ht, (int)(a.bottom - a.top));
+        g_api->winX = std::max((int)a.left, std::min((int)g_api->winX, (int)a.right - w));
+        g_api->winY = std::max((int)a.top, std::min((int)g_api->winY, (int)a.bottom - ht));
+    }
+    HWND wnd = CreateWindowExW(0, L"SMTrainerWnd", L"Survival Machine Trainer", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+                               g_api->winX, g_api->winY, w, ht, nullptr, nullptr, g_self, nullptr);
+    ShowWindow(wnd, SW_SHOW);
+    SetForegroundWindow(wnd);
     SetEvent((HANDLE)ready);
     MSG m;
     while (GetMessageW(&m, nullptr, 0, 0) > 0) {
-        if (!IsDialogMessageW(w, &m)) { TranslateMessage(&m); DispatchMessageW(&m); }
+        if (!IsDialogMessageW(wnd, &m)) { TranslateMessage(&m); DispatchMessageW(&m); }
     }
-    UnregisterClassW(L"SMTrainerWnd", g_self);
-    DeleteObject(g_font);
+    UnregisterClassW(L"SMTrainerWnd", g_self); UnregisterClassW(L"SMTrainerPanel", g_self);
+    for (HGDIOBJ o : {(HGDIOBJ)g_font, (HGDIOBJ)g_fontBold, (HGDIOBJ)g_fontSec, (HGDIOBJ)g_fontTitle, (HGDIOBJ)g_bgBrush, (HGDIOBJ)g_cardBrush}) DeleteObject(o);
+    if (actx != INVALID_HANDLE_VALUE) { DeactivateActCtx(0, cookie); ReleaseActCtx(actx); }
     return 0;
 }
 
@@ -1791,7 +2124,7 @@ extern "C" __declspec(dllexport) bool CoreStart(LoaderApi* api) {
     if (!api || api->version != SMTRAINER_LOADER_API_VERSION) return false;
     g_api = api;
     swprintf(g_logPath, MAX_PATH, L"%lsSMTrainer.log", api->dir);
-    Log("Editor v0.14.0 started");
+    Log("Editor %ls started", VERSION);
     HMODULE ga = GetModuleHandleW(L"GameAssembly.dll");
     char missing[1024];
     if (!ga || !il2cpp_load_api(ga, missing, sizeof(missing))) {
