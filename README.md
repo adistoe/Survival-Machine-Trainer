@@ -31,7 +31,10 @@ This is a fan project without any connection to the developer or publisher of th
 | --- | --- |
 | Names | Shows item names as in the game, in German or in English |
 | Language | The window is German when the item names are German, otherwise English |
-| Automatic refresh | Keeps the lists up to date while you play |
+| Sorting | A click on a column title sorts the table, a second click reverses the order, a third one restores the usual order |
+| Size | The window can be resized, on small screens the content scrolls |
+| Settings | Window, columns, sorting and item names are kept for the next start |
+| Automatic refresh | Keeps the tables up to date while you play |
 | Reload | Loads a new version of the trainer without restarting the game |
 | Diagnostics | Writes a report about the relevant game classes, changes nothing in the game |
 
@@ -43,7 +46,7 @@ This is a fan project without any connection to the developer or publisher of th
 
 If the game runs in exclusive fullscreen, switch it to borderless window or use Alt+Tab to see the trainer.
 
-**Update without restarting the game:** Replace `SMTrainerCore.dll` with the new version, then click "Reload" or start `SMTrainer.exe` again. Restart the game only if `SMTrainerLoader.dll` or `SMTrainer.exe` have changed too.
+**Update without restarting the game:** Replace `SMTrainerCore.dll` with the new version, then click "Reload" or start `SMTrainer.exe` again. Restart the game only if `SMTrainerLoader.dll` or `SMTrainer.exe` have changed too. Keep `SMTrainer.ini`, it holds your settings.
 
 **Closing the window** ends the trainer. Start `SMTrainer.exe` to open it again, the game can keep running.
 
@@ -60,11 +63,11 @@ Your antivirus program may report the trainer, even if nothing is wrong with it 
 
 **Back up your save** before you use the trainer. Saves are usually located in `%USERPROFILE%\AppData\LocalLow\<Studio>\SurvivalMachine`. Changes become permanent the next time the game saves.
 
-**Change items:** Select an inventory on the left and an item in the middle, then use "Set amount" or "Delete".
+**Change items:** Select an inventory on the left and an item in the middle, then use "Set amount" or "Delete". Enter in the amount field works as well.
 
 **Add items:** Select an inventory on the left, search for an item on the right, enter an amount and click "Add".
 
-**Find items:** Select an item on the right and click "Find". The list on the left then shows only the inventories that contain it. "Refresh" clears the filter.
+**Find items:** Select an item on the right and click "Find". The table on the left then shows only the inventories that contain it. "Refresh" clears the filter.
 
 **Equipped items** (marked with "E" in the game) are in "Equippable Slots" and "GearCollection". Do not change their amounts there. Add items to "Default" and equip them in the game. Repairing them is fine.
 
