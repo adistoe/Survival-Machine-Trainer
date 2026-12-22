@@ -1375,6 +1375,7 @@ enum {
     O_JUMP, O_JUMPS,
     O_DEAL, O_TAKE,
     O_RELOAD,
+    O_MACHINE,
     OPTIONS
 };
 static const double kOff[OPTIONS] = {
@@ -1384,6 +1385,7 @@ static const double kOff[OPTIONS] = {
     1, 1,
     1, 100,
     1,
+    0,
 };
 struct Extras { double v[OPTIONS]; bool On(int o) const { return v[o] != kOff[o]; } };
 
@@ -1590,6 +1592,25 @@ static void UpdateReload(const Extras& x) {
     since = 0;
 }
 
+// Machine parts take no damage; the slow decay over time is repaired as soon as it shows.
+static Held g_structures;
+static std::set<Il2CppObject*> g_protected;                    // parts that were not invincible before
+static void UpdateMachine(bool on) {
+    for (Il2CppObject* s : HeldObjects(g_structures, "Structure", 2000)) {
+        if (IsKind(s, "Repair") || !BoolCall(s, "get_IsPieceBuilt")) continue;
+        Il2CppObject* h = CallByName(s, "get_StructureHealth");
+        if (!h) continue;
+        if (!on) { if (g_protected.count(h)) SetBool(h, "set_Invincible", false); continue; }
+        if (!BoolCall(h, "get_Invincible")) { SetBool(h, "set_Invincible", true); g_protected.insert(h); }
+        float cur = HealthVal(h, "get_HealthValue"), mx = HealthVal(h, "get_MaxHealthValue");
+        if (cur < 0 || mx <= 0 || cur >= mx * 0.97f) continue;
+        bool useMaterials = false;
+        if (cur > 0) CallByName(h, "HealToFull");
+        else Call(FindMethodPrefix(il2cpp_object_get_class(s), "Repair", {"Boolean"}), s, {&useMaterials});
+    }
+    if (!on) { g_protected.clear(); g_structures.Clear(); }
+}
+
 static void MT_Extras(const Extras& x) {
     std::string err;
     if (!InitApi(err)) return;
@@ -1600,6 +1621,7 @@ static void MT_Extras(const Extras& x) {
     if (slow) UpdateJump(x);
     if (slow) UpdateModifiers(x);
     if (x.On(O_INSTANT) || x.On(O_RELOAD)) UpdateReload(x);
+    if (slow && (x.On(O_MACHINE) || !g_protected.empty())) UpdateMachine(x.On(O_MACHINE));
     (void)slow;
 }
 
@@ -1611,6 +1633,7 @@ static void MT_ExtrasOff() {
     UpdateHealth(x);
     if (!g_tweaks.empty()) UpdateJump(x);
     if (!g_modifiers.empty()) UpdateModifiers(x);
+    if (!g_protected.empty()) UpdateMachine(false);
     g_tweaks.clear();
     g_player.Clear();
 }
@@ -1941,6 +1964,7 @@ static Option g_options[] = {
     {O_DEAL, SEC_PLAYER, L"DamageDealt", L"Damage dealt \u00D7", false, 1, 1000, L""},
     {O_TAKE, SEC_PLAYER, L"DamageTaken", L"Damage taken", false, 0, 100, L"%"},
     {O_RELOAD, SEC_PLAYER, L"ReloadSpeed", L"Reload speed \u00D7", false, 1, 20, L""},
+    {O_MACHINE, SEC_WORLD, L"ProtectMachine", L"Machine takes no damage", true},
 };
 static Extras g_extras;               // values in use
 static bool g_extrasRun;              // an option is or was active, so the game needs an update

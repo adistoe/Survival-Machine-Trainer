@@ -54,6 +54,7 @@ static const UiString kUiStrings[] = {
     {L"Damage taken", L"Schaden einstecken"},
     {L"Instant reload", L"Sofort nachladen"},
     {L"Reload speed \u00D7", L"Nachladetempo \u00D7"},
+    {L"Machine takes no damage", L"Maschine nimmt keinen Schaden"},
     // inventory roles
     {L"Your inventory", L"Dein Inventar"},
     {L"Other player's inventory", L"Inventar Mitspieler"},
