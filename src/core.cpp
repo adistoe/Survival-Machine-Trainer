@@ -1392,6 +1392,7 @@ static int g_dpi = 96;
 static int S(int v) { return MulDiv(v, g_dpi, 96); }
 static const COLORREF C_BG = RGB(243, 244, 246), C_CARD = RGB(255, 255, 255), C_LINE = RGB(223, 226, 231), C_TEXT = RGB(31, 35, 40),
                       C_MUTED = RGB(98, 106, 116), C_ACCENT = RGB(0, 103, 192), C_ACCENT_DOWN = RGB(0, 78, 148), C_DOWN = RGB(217, 230, 244),
+                      C_ACCENT_HOT = RGB(26, 124, 212), C_HOT = RGB(236, 243, 251),
                       C_ROW = RGB(248, 249, 251);
 static HBRUSH g_bgBrush, g_cardBrush;
 static HFONT g_font, g_fontBold, g_fontSec, g_fontTitle;
@@ -1400,6 +1401,9 @@ static bool g_open = true;                // the section below the tables is unf
 static int g_scroll, g_contentH;
 struct Card { RECT r; int head; int line; };   // white area; head: height of its title row; line: x of a divider or 0
 static std::vector<Card> g_cards;
+static BOOL(WINAPI* pSetWindowSubclass)(HWND, SUBCLASSPROC, UINT_PTR, DWORD_PTR);
+static BOOL(WINAPI* pRemoveWindowSubclass)(HWND, SUBCLASSPROC, UINT_PTR);
+static LRESULT(WINAPI* pDefSubclassProc)(HWND, UINT, WPARAM, LPARAM);
 static HRESULT(WINAPI* pSetWindowTheme)(HWND, LPCWSTR, LPCWSTR);
 
 static void ApplyUiLanguage(bool force = false);
@@ -1781,15 +1785,28 @@ static LRESULT CALLBACK PanelProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(h, m, wp, lp);
 }
 
+static HWND g_hot;                    // button under the mouse
+static LRESULT CALLBACK ButtonProc(HWND h, UINT m, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR) {
+    if (m == WM_MOUSEMOVE && g_hot != h) {
+        g_hot = h; InvalidateRect(h, nullptr, FALSE);
+        TRACKMOUSEEVENT t{}; t.cbSize = sizeof(t); t.dwFlags = TME_LEAVE; t.hwndTrack = h; TrackMouseEvent(&t);
+    }
+    if (m == WM_MOUSELEAVE) { if (g_hot == h) g_hot = nullptr; InvalidateRect(h, nullptr, FALSE); }
+    if (m == WM_ERASEBKGND) return 1;
+    if (m == WM_NCDESTROY) pRemoveWindowSubclass(h, ButtonProc, id);
+    return pDefSubclassProc(h, m, wp, lp);
+}
+
 // Rounded buttons: blue for the main actions, white for the rest; the title of the section has an arrow.
 static void DrawButton(DRAWITEMSTRUCT* d) {
     int id = (int)d->CtlID; HDC dc = d->hDC; RECT r = d->rcItem;
     bool down = d->itemState & ODS_SELECTED;
+    bool hot = g_hot == d->hwndItem;
     wchar_t text[128] = L""; GetWindowTextW(d->hwndItem, text, 128);
     FillRect(dc, &r, g_onBg.count(d->hwndItem) ? g_bgBrush : g_cardBrush); SetBkMode(dc, TRANSPARENT);
     if (id == ID_SECTION) {
-        if (down) {
-            HBRUSH b = CreateSolidBrush(C_DOWN); HGDIOBJ ob = SelectObject(dc, b), op = SelectObject(dc, GetStockObject(NULL_PEN));
+        if (hot || down) {
+            HBRUSH b = CreateSolidBrush(down ? C_DOWN : C_HOT); HGDIOBJ ob = SelectObject(dc, b), op = SelectObject(dc, GetStockObject(NULL_PEN));
             RoundRect(dc, r.left + S(4), r.top + S(4), r.right - S(4) + 1, r.bottom - S(4) + 1, S(10), S(10)); SelectObject(dc, ob); SelectObject(dc, op); DeleteObject(b);
         }
         int cx = r.left + S(26), cy = (r.top + r.bottom) / 2, a = S(5);
@@ -1802,8 +1819,8 @@ static void DrawButton(DRAWITEMSTRUCT* d) {
         SelectObject(dc, g_fontSec); SetTextColor(dc, C_TEXT); DrawTextW(dc, text, -1, &t, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     } else {
         bool on = id == ID_SETAMOUNT || id == ID_ADD || id == ID_MACHINE || id == ID_KILLALL;
-        COLORREF fill = on ? (down ? C_ACCENT_DOWN : C_ACCENT) : down ? C_DOWN : C_CARD;
-        HPEN pen = CreatePen(PS_SOLID, 1, on ? fill : RGB(200, 205, 212)); HBRUSH br = CreateSolidBrush(fill);
+        COLORREF fill = on ? (down ? C_ACCENT_DOWN : hot ? C_ACCENT_HOT : C_ACCENT) : (down ? C_DOWN : hot ? C_HOT : C_CARD);
+        HPEN pen = CreatePen(PS_SOLID, 1, on ? fill : hot ? RGB(140, 170, 205) : RGB(200, 205, 212)); HBRUSH br = CreateSolidBrush(fill);
         HGDIOBJ op = SelectObject(dc, pen), ob = SelectObject(dc, br);
         RoundRect(dc, r.left, r.top, r.right, r.bottom, S(12), S(12));
         SelectObject(dc, op); SelectObject(dc, ob); DeleteObject(pen); DeleteObject(br);
@@ -1832,6 +1849,7 @@ static HWND Label(const wchar_t* text, HFONT font = nullptr, bool muted = false)
 static HWND Edit(int id, DWORD style) { return MakeCtl(L"EDIT", L"", style | ES_AUTOHSCROLL | WS_TABSTOP, id, nullptr, WS_EX_CLIENTEDGE); }
 static HWND Button(const wchar_t* text, int id) {
     HWND h = MakeCtl(L"BUTTON", text, BS_OWNERDRAW | WS_TABSTOP, id);
+    pSetWindowSubclass(h, ButtonProc, 1, 0);
     return h;
 }
 static HWND MakeTable(Table& t, int id) {
@@ -2078,6 +2096,9 @@ static DWORD WINAPI UiThread(LPVOID ready) {
     if (actx != INVALID_HANDLE_VALUE) ActivateActCtx(actx, &cookie); else Log("Modern look not available (%lu)", GetLastError());
     HMODULE cc = LoadLibraryW(L"comctl32.dll"), ux = LoadLibraryW(L"uxtheme.dll");
     auto init = (BOOL(WINAPI*)(const INITCOMMONCONTROLSEX*))(void*)GetProcAddress(cc, "InitCommonControlsEx");
+    pSetWindowSubclass = (decltype(pSetWindowSubclass))(void*)GetProcAddress(cc, "SetWindowSubclass");
+    pRemoveWindowSubclass = (decltype(pRemoveWindowSubclass))(void*)GetProcAddress(cc, "RemoveWindowSubclass");
+    pDefSubclassProc = (decltype(pDefSubclassProc))(void*)GetProcAddress(cc, "DefSubclassProc");
     if (ux) pSetWindowTheme = (decltype(pSetWindowTheme))(void*)GetProcAddress(ux, "SetWindowTheme");
     INITCOMMONCONTROLSEX ic{sizeof(ic), ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES};
     if (init) init(&ic);
