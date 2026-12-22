@@ -1371,15 +1371,19 @@ static std::wstring MT_Diagnose() {
 enum {
     O_GOD, O_INVISIBLE,
     O_NOWEAR,
+    O_INSTANT,
     O_JUMP, O_JUMPS,
     O_DEAL, O_TAKE,
+    O_RELOAD,
     OPTIONS
 };
 static const double kOff[OPTIONS] = {
     0, 0,
     0,
+    0,
     1, 1,
     1, 100,
+    1,
 };
 struct Extras { double v[OPTIONS]; bool On(int o) const { return v[o] != kOff[o]; } };
 
@@ -1570,6 +1574,22 @@ static void UpdateModifiers(const Extras& x) {
     SetModifier(STAT_DURABILITY, x.On(O_NOWEAR), 1e6f);        // the game divides the wear by this
 }
 
+// Finishes a running reload early, with the same calls that the animation makes at its end.
+static void UpdateReload(const Extras& x) {
+    static DWORD since;
+    Il2CppObject* r = Ability("Reload");
+    if (!r || !BoolCall(r, "get_IsActive")) { since = 0; return; }
+    DWORD now = GetTickCount() | 1;
+    if (!since) since = now;
+    bool* started = (bool*)FieldPtr(r, "_animationStarted"); float* duration = (float*)FieldPtr(r, "_reloadDuration");
+    if (!started || !duration) { LogOnce("reload fields not found"); return; }
+    if (!x.On(O_INSTANT) && (!*started || now - since < *duration * 1000 / x.v[O_RELOAD])) return;
+    for (const char* step : {"OnItemReload", "OnItemReloadComplete"})
+        for (const char* slot : {"", "FirstSlot", "SecondSlot", "ThirdSlot"})
+            if (BoolCall(r, "get_IsActive")) CallByName(r, (std::string(step) + slot).c_str());
+    since = 0;
+}
+
 static void MT_Extras(const Extras& x) {
     std::string err;
     if (!InitApi(err)) return;
@@ -1579,6 +1599,7 @@ static void MT_Extras(const Extras& x) {
     UpdateHealth(x);
     if (slow) UpdateJump(x);
     if (slow) UpdateModifiers(x);
+    if (x.On(O_INSTANT) || x.On(O_RELOAD)) UpdateReload(x);
     (void)slow;
 }
 
@@ -1914,10 +1935,12 @@ static Option g_options[] = {
     {O_GOD, SEC_PLAYER, L"GodMode", L"God mode", true},
     {O_INVISIBLE, SEC_PLAYER, L"Invisible", L"Invisible to enemies", true},
     {O_NOWEAR, SEC_PLAYER, L"NoWear", L"Tools and weapons do not wear out", true},
+    {O_INSTANT, SEC_PLAYER, L"InstantReload", L"Instant reload", true},
     {O_JUMP, SEC_PLAYER, L"JumpHeight", L"Jump height \u00D7", false, 1, 20, L""},
     {O_JUMPS, SEC_PLAYER, L"Jumps", L"Jumps in a row", false, 1, 99, L""},
     {O_DEAL, SEC_PLAYER, L"DamageDealt", L"Damage dealt \u00D7", false, 1, 1000, L""},
     {O_TAKE, SEC_PLAYER, L"DamageTaken", L"Damage taken", false, 0, 100, L"%"},
+    {O_RELOAD, SEC_PLAYER, L"ReloadSpeed", L"Reload speed \u00D7", false, 1, 20, L""},
 };
 static Extras g_extras;               // values in use
 static bool g_extrasRun;              // an option is or was active, so the game needs an update
