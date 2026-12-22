@@ -1374,6 +1374,7 @@ enum {
     O_INSTANT,
     O_JUMP, O_JUMPS,
     O_SPEED,
+    O_GLIDE,
     O_DEAL, O_TAKE,
     O_RELOAD,
     O_MACHINE,
@@ -1385,6 +1386,7 @@ static const double kOff[OPTIONS] = {
     0,
     0,
     1, 1,
+    1,
     1,
     1, 100,
     1,
@@ -1563,6 +1565,16 @@ static void UpdateSpeed(const Extras& x) {
     if (!x.On(O_SPEED)) g_speed.move = nullptr;
 }
 
+// Speed of the glider. The lowest speed stays, so that braking still works.
+static bool g_glideOn;
+static void UpdateGlider(const Extras& x) {
+    if (!x.On(O_GLIDE) && !g_glideOn) return;
+    Il2CppObject* g = Ability("GliderAbility");
+    if (!g) return;
+    for (const char* f : {"basicSpeed", "maxSpeed"}) SetField<float>(g, f, Original<float>(g, f) * x.v[O_GLIDE]);
+    g_glideOn = x.On(O_GLIDE);
+}
+
 // The game adds up all modifiers of a character (buffs, equipment). One more entry of our own changes damage and wear
 // for the local player only. Values of StatType in the game:
 enum { STAT_DAMAGE = 0, STAT_DURABILITY = 6, STAT_DAMAGE_REDUCTION = 13 };
@@ -1669,6 +1681,7 @@ static void MT_Extras(const Extras& x) {
     UpdateHealth(x);
     if (slow) UpdateJump(x);
     if (slow) UpdateSpeed(x);
+    if (slow) UpdateGlider(x);
     if (slow) UpdateModifiers(x);
     if (x.On(O_INSTANT) || x.On(O_RELOAD)) UpdateReload(x);
     if (slow && (x.On(O_MACHINE) || !g_protected.empty())) UpdateMachine(x.On(O_MACHINE));
@@ -1685,6 +1698,7 @@ static void MT_ExtrasOff() {
     UpdateHealth(x);
     if (!g_tweaks.empty()) UpdateJump(x);
     UpdateSpeed(x);
+    UpdateGlider(x);
     if (!g_modifiers.empty()) UpdateModifiers(x);
     if (!g_protected.empty()) UpdateMachine(false);
     if (g_heaters.at) UpdateHeaters(1);
@@ -2026,6 +2040,7 @@ static Option g_options[] = {
     {O_JUMP, SEC_PLAYER, L"JumpHeight", L"Jump height \u00D7", false, 1, 20, L""},
     {O_JUMPS, SEC_PLAYER, L"Jumps", L"Jumps in a row", false, 1, 99, L""},
     {O_SPEED, SEC_PLAYER, L"MoveSpeed", L"Movement speed \u00D7", false, 1, 10, L""},
+    {O_GLIDE, SEC_PLAYER, L"GliderSpeed", L"Glider speed \u00D7", false, 1, 10, L""},
     {O_DEAL, SEC_PLAYER, L"DamageDealt", L"Damage dealt \u00D7", false, 1, 1000, L""},
     {O_TAKE, SEC_PLAYER, L"DamageTaken", L"Damage taken", false, 0, 100, L"%"},
     {O_RELOAD, SEC_PLAYER, L"ReloadSpeed", L"Reload speed \u00D7", false, 1, 20, L""},
@@ -2138,7 +2153,7 @@ static int Arrange(int cw, int tableH, bool apply) {
             }
             // Check boxes first, then the numbers, each in as many columns as fit
             for (bool check : {true, false}) {
-                int n = std::max(1, std::min(check ? 4 : 6, w / S(check ? 250 : 206))), i = 0;
+                int n = std::max(1, std::min(4, w / S(check ? 250 : 206))), i = 0;
                 for (auto& o : g_options) {
                     if (o.section != k || o.check != check) continue;
                     int x = x0 + (i % n) * (w / n), yy = b + i / n * S(check ? 28 : 34); i++;
