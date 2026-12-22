@@ -1495,28 +1495,30 @@ static void SelectRow(const Table& t, int row) {
     if (row >= 0 && row < (int)t.view.size()) ListView_SetItemState(t.h, row, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
 }
 
-// Shows the entries of t.view. Keeps the scroll position and selects the given entry without reporting it as a click.
-static void ShowRows(Table& t, int entry = -1) {
+// Shows the entries of t.view and selects the given one without reporting it as a click. Only rows that differ are changed,
+// so the table stays where it is while it refreshes; toTop scrolls up because other entries are shown.
+static void ShowRows(Table& t, int entry = -1, bool toTop = false) {
     SortView(t);
     bool before = g_programmatic; g_programmatic = true;
-    int top = ListView_GetTopIndex(t.h);
-    SendMessageW(t.h, WM_SETREDRAW, FALSE, 0);
-    ListView_DeleteAllItems(t.h);
-    for (int r = 0; r < (int)t.view.size(); r++) {
-        LVITEMW it{}; it.mask = LVIF_TEXT; it.iItem = r; it.pszText = (LPWSTR)L"";
-        ListView_InsertItem(t.h, &it);
+    int n = (int)t.view.size(), have = ListView_GetItemCount(t.h), select = -1;
+    bool many = std::abs(n - have) > 50;
+    if (many) SendMessageW(t.h, WM_SETREDRAW, FALSE, 0);
+    while (have > n) ListView_DeleteItem(t.h, --have);
+    for (int r = 0; r < n; r++) {
+        if (r >= have) { LVITEMW it{}; it.mask = LVIF_TEXT; it.iItem = r; it.pszText = (LPWSTR)L""; ListView_InsertItem(t.h, &it); }
         for (int c = 0; c < (int)t.titles.size(); c++) {
             std::wstring s = CellText(t, t.view[r], c);
-            ListView_SetItemText(t.h, r, c, (LPWSTR)s.c_str());
+            wchar_t old[256] = L""; ListView_GetItemText(t.h, r, c, old, 256);
+            if (s != old) ListView_SetItemText(t.h, r, c, (LPWSTR)s.c_str());
         }
-        if (t.view[r] == entry) SelectRow(t, r);
+        if (t.view[r] == entry) select = r;
     }
-    if (top > 0 && !t.view.empty()) {
-        RECT rc{}; ListView_GetItemRect(t.h, 0, &rc, LVIR_BOUNDS);
-        ListView_Scroll(t.h, 0, top * (rc.bottom - rc.top));
+    if (many) { SendMessageW(t.h, WM_SETREDRAW, TRUE, 0); InvalidateRect(t.h, nullptr, TRUE); }
+    if (SelRow(t) != select) {
+        ListView_SetItemState(t.h, -1, 0, LVIS_SELECTED | LVIS_FOCUSED);
+        SelectRow(t, select);
     }
-    SendMessageW(t.h, WM_SETREDRAW, TRUE, 0);
-    InvalidateRect(t.h, nullptr, TRUE);
+    if (toTop && n) ListView_EnsureVisible(t.h, 0, FALSE);
     g_programmatic = before;
 }
 
@@ -1527,7 +1529,7 @@ static void ShowItemsOf() {
     int c = SelColl();
     SetWindowTextW(hItemsOf, c < 0 ? T(L"Select an inventory on the left.") : (g_colls[c].inventory + L" \u203A " + g_colls[c].section).c_str());
 }
-static void FillColls(Il2CppObject* select = nullptr) {
+static void FillColls(Il2CppObject* select = nullptr, bool toTop = false) {
     std::wstring q = SearchText(hCollSearch);
     int entry = -1;
     g_tColls.view.clear();
@@ -1537,24 +1539,29 @@ static void FillColls(Il2CppObject* select = nullptr) {
         g_tColls.view.push_back((int)i);
         if (select && g_colls[i].coll == select) entry = (int)i;
     }
-    ShowRows(g_tColls, entry);
+    ShowRows(g_tColls, entry, toTop);
     ShowItemsOf();
 }
-static void FillItems(Il2CppObject* select = nullptr) {
+static void FillItems(Il2CppObject* select = nullptr, bool toTop = false) {
     int entry = -1;
     g_tItems.view.clear();
     for (size_t i = 0; i < g_stacks.size(); i++) {
         g_tItems.view.push_back((int)i);
         if (select && g_stacks[i].stack == select) entry = (int)i;
     }
-    ShowRows(g_tItems, entry);
+    ShowRows(g_tItems, entry, toTop);
 }
-static void FillDefs() {
+static void FillDefs(bool toTop = false) {
     std::wstring q = SearchText(hSearch);
+    int old = SelEntry(g_tDefs), entry = -1;
+    std::wstring id = old >= 0 && old < (int)g_defs.size() ? g_defs[old].id : L"";
     g_tDefs.view.clear();
     for (size_t i = 0; i < g_defs.size(); i++)
-        if (q.empty() || Lower(g_defs[i].name + L"  (" + g_defs[i].id + L")").find(q) != std::wstring::npos) g_tDefs.view.push_back((int)i);
-    ShowRows(g_tDefs);
+        if (q.empty() || Lower(g_defs[i].name + L"  (" + g_defs[i].id + L")").find(q) != std::wstring::npos) {
+            g_tDefs.view.push_back((int)i);
+            if (!id.empty() && g_defs[i].id == id) entry = (int)i;
+        }
+    ShowRows(g_tDefs, entry, toTop);
 }
 
 static void SortBy(Table& t, int column) {
@@ -1569,7 +1576,7 @@ static void SortBy(Table& t, int column) {
     IniSet(std::wstring(t.key) + L"SortBy", t.sort);
     IniSet(std::wstring(t.key) + L"SortDown", t.down);
     SetHeaders(t);
-    ShowRows(t, entry);
+    ShowRows(t, entry, true);
 }
 
 static int ReadInt(HWND edit, bool& ok) {
@@ -1594,8 +1601,8 @@ static void ReloadStacks(bool keep = false) {
         Il2CppObject* coll = g_colls[c].coll;
         RunOnMain([&] { msg = MT_LoadStacks(coll); });
     }
-    FillItems(stack);
-    if (keep && SelRow(g_tItems) < 0) SelectRow(g_tItems, std::min(row, (int)g_tItems.view.size() - 1));
+    FillItems(stack, !keep);
+    if (keep && row >= 0 && SelRow(g_tItems) < 0) SelectRow(g_tItems, std::min(row, (int)g_tItems.view.size() - 1));
     ShowAmount();
     ShowItemsOf();
 }
@@ -2026,7 +2033,7 @@ static void FindItem() {
     if (!RunOnMain([&] { res = MT_Find(def); }, 60000)) res = T(L"Game not responding.");
     g_findActive = !g_found.empty();
     SetWindowTextW(hCollSearch, L"");
-    FillColls(); ReloadStacks();
+    FillColls(nullptr, true); ReloadStacks();
     SetStatus(res);
 }
 static void ChooseNames() {
@@ -2105,8 +2112,8 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             SetStatus(res);
             break;
         }
-        case ID_COLLSEARCH: if (code == EN_CHANGE) { FillColls(); ReloadStacks(); } break;
-        case ID_SEARCH: if (code == EN_CHANGE) FillDefs(); break;
+        case ID_COLLSEARCH: if (code == EN_CHANGE) { FillColls(nullptr, true); ReloadStacks(); } break;
+        case ID_SEARCH: if (code == EN_CHANGE) FillDefs(true); break;
         case ID_SETAMOUNT: ChangeStack(false); break;
         case ID_DELETE: ChangeStack(true); break;
         case ID_REPAIR: RepairItems(false); break;
