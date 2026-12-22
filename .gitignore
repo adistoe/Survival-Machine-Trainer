@@ -67,5 +67,6 @@ vcpkg_installed/
 Testing/
 .cache/
 
-# Diagnostics of the trainer
+# Settings and diagnostics of the trainer
+SMTrainer.ini
 SMTrainer-Diagnostics.txt

@@ -1406,6 +1406,13 @@ static BOOL(WINAPI* pRemoveWindowSubclass)(HWND, SUBCLASSPROC, UINT_PTR);
 static LRESULT(WINAPI* pDefSubclassProc)(HWND, UINT, WPARAM, LPARAM);
 static HRESULT(WINAPI* pSetWindowTheme)(HWND, LPCWSTR, LPCWSTR);
 
+// ---------------------------------------------------------------- Settings (SMTrainer.ini)
+static wchar_t g_iniPath[MAX_PATH + 32];
+static std::wstring IniStr(const std::wstring& key) { wchar_t b[128]; GetPrivateProfileStringW(L"Settings", key.c_str(), L"", b, 128, g_iniPath); return b; }
+static int IniInt(const std::wstring& key, int def) { std::wstring v = IniStr(key); return v.empty() ? def : _wtoi(v.c_str()); }
+static void IniSet(const std::wstring& key, const std::wstring& v) { WritePrivateProfileStringW(L"Settings", key.c_str(), v.c_str(), g_iniPath); }
+static void IniSet(const std::wstring& key, int v) { IniSet(key, std::to_wstring(v)); }
+
 static void ApplyUiLanguage(bool force = false);
 static void SetStatus(const std::wstring& s) { SetWindowTextW(hStatus, s.c_str()); }
 static std::wstring Lower(std::wstring s) { for (auto& ch : s) ch = towlower(ch); return s; }
@@ -1558,6 +1565,8 @@ static void SortBy(Table& t, int column) {
         t.sort = -1;
         std::sort(t.view.begin(), t.view.end());
     }
+    IniSet(std::wstring(t.key) + L"SortBy", t.sort);
+    IniSet(std::wstring(t.key) + L"SortDown", t.down);
     SetHeaders(t);
     ShowRows(t, entry);
 }
@@ -1596,6 +1605,8 @@ static void Refresh() {
     g_findActive = false;
     std::wstring msg;
     if (!RunOnMain([&] { msg = MT_LoadInventories(); })) msg = T(L"Game not responding (is it loading?).");
+    int lang = IniInt(L"Names", 0);
+    if (lang > 0 && lang < 3 && !g_localeOverride && !g_defs.empty()) RunOnMain([&] { msg = MT_SetLanguage(lang); }, 60000);
     ApplyUiLanguage();
     FillColls(coll); FillDefs();
     ReloadStacks(true);
@@ -1894,7 +1905,11 @@ static HWND MakeTable(Table& t, int id) {
     t.h = MakeCtl(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_TABSTOP, id);
     if (pSetWindowTheme) pSetWindowTheme(t.h, L"Explorer", nullptr);
     ListView_SetExtendedListViewStyle(t.h, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
+    std::wstring key = t.key;
+    t.sort = IniInt(key + L"SortBy", -1); t.down = IniInt(key + L"SortDown", 0) != 0;
+    if (t.sort >= (int)t.titles.size()) t.sort = -1;
     for (int i = 0; i < (int)t.titles.size(); i++) {
+        t.share[i] = std::min(std::max(IniInt(key + L"Column" + std::to_wstring(i), (int)(t.share[i] * 1000)), 20), 3000) / 1000.0;
         LVCOLUMNW c{}; c.mask = LVCF_WIDTH; c.cx = 50;
         ListView_InsertColumn(t.h, i, &c);
     }
@@ -1929,8 +1944,10 @@ static void CreateControls() {
     hZombieHead = Label(L"Zombies", g_fontBold); hZombieHint = Label(L"Kills all zombies nearby and credits them to you.", nullptr, true);
     Button(L"Kill all zombies", ID_KILLALL);
     hStatus = MakeCtl(L"STATIC", L"", SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS, 0, nullptr, 0, g_bar);
+    g_open = IniInt(L"SectionOpen", 1) != 0;
     hSection = Button(L"Machine and zombies", ID_SECTION);
     ApplyUiLanguage(true);
+    { int n = IniInt(L"Names", 0); SendMessageW(hLang, CB_SETCURSEL, n > 0 && n < 3 ? n : 0, 0); }
 }
 
 static void ApplyUiLanguage(bool force) {
@@ -1946,6 +1963,16 @@ static void ApplyUiLanguage(bool force) {
     SendMessageW(hLang, CB_SETCURSEL, sel < 0 ? 0 : sel, 0);
     ShowItemsOf();
     RedrawWindow(g_content, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+}
+
+static void SaveWindow() {
+    for (Table* t : {&g_tColls, &g_tItems, &g_tDefs}) {
+        ReadColumns(*t);
+        for (size_t i = 0; i < t->share.size(); i++) IniSet(std::wstring(t->key) + L"Column" + std::to_wstring(i), (int)(t->share[i] * 1000 + 0.5));
+    }
+    RECT r;
+    if (IsIconic(g_wnd) || IsZoomed(g_wnd) || !GetWindowRect(g_wnd, &r)) return;
+    IniSet(L"WindowX", r.left); IniSet(L"WindowY", r.top); IniSet(L"WindowW", r.right - r.left); IniSet(L"WindowH", r.bottom - r.top);
 }
 
 // ---------------------------------------------------------------- Actions
@@ -2003,6 +2030,7 @@ static void FindItem() {
 }
 static void ChooseNames() {
     int lang = (int)SendMessageW(hLang, CB_GETCURSEL, 0, 0);
+    IniSet(L"Names", lang);
     int c = SelColl();
     Il2CppObject* coll = c >= 0 ? g_colls[c].coll : nullptr;
     SetStatus(T(L"Loading names \u2026"));
@@ -2094,6 +2122,7 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         case ID_SECTION:
             g_open = !g_open;
+            IniSet(L"SectionOpen", g_open);
             Layout();
             break;
         case IDOK:                    // Enter in an amount field
@@ -2110,10 +2139,12 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         ShowWindow(h, SW_HIDE);   // Trainer stays loaded; starting SMTrainer.exe again shows the window.
         return 0;
     case WM_TRAINER_STOP: {
+        SaveWindow();
         RECT wr; if (!IsIconic(h) && !IsZoomed(h) && GetWindowRect(h, &wr)) { g_api->winX = wr.left; g_api->winY = wr.top; }
         DestroyWindow(h);
         return 0;
     }
+    case WM_EXITSIZEMOVE: SaveWindow(); return 0;
     case WM_DESTROY:
         KillTimer(h, AUTO_TIMER); KillTimer(h, START_TIMER);
         PostQuitMessage(0);
@@ -2158,6 +2189,11 @@ static DWORD WINAPI UiThread(LPVOID ready) {
     pc.lpfnWndProc = PanelProc; pc.hInstance = g_self; pc.lpszClassName = L"SMTrainerPanel"; pc.hCursor = wc.hCursor;
     RegisterClassW(&pc);
     int w = S(1360), ht = S(860);
+    w = std::max(IniInt(L"WindowW", w), S(840)); ht = std::max(IniInt(L"WindowH", ht), S(480));
+    if (!IniStr(L"WindowX").empty()) {                        // last position, unless that screen is gone
+        int x = IniInt(L"WindowX", 80), y = IniInt(L"WindowY", 80); RECT bar{x, y, x + w, y + 40};
+        if (MonitorFromRect(&bar, MONITOR_DEFAULTTONULL)) { g_api->winX = x; g_api->winY = y; }
+    }
     RECT at{g_api->winX, g_api->winY, g_api->winX + w, g_api->winY + ht};
     MONITORINFO mi{}; mi.cbSize = sizeof(mi);
     if (GetMonitorInfoW(MonitorFromRect(&at, MONITOR_DEFAULTTONEAREST), &mi)) {   // never larger than the screen, and all of it visible
@@ -2184,6 +2220,7 @@ extern "C" __declspec(dllexport) bool CoreStart(LoaderApi* api) {
     if (!api || api->version != SMTRAINER_LOADER_API_VERSION) return false;
     g_api = api;
     swprintf(g_logPath, MAX_PATH, L"%lsSMTrainer.log", api->dir);
+    swprintf(g_iniPath, MAX_PATH + 32, L"%lsSMTrainer.ini", api->dir);
     Log("Editor %ls started", VERSION);
     HMODULE ga = GetModuleHandleW(L"GameAssembly.dll");
     char missing[1024];
