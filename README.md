@@ -23,17 +23,30 @@ This is a fan project without any connection to the developer or publisher of th
 | Repair | Restores the durability of the selected item or of all items in the inventory |
 | Repair machine | Repairs all damaged parts of the machine without using material |
 
+| Player and weapons | |
+| --- | --- |
+| God mode | You take no damage |
+| Invisible to enemies | Enemies ignore you, like with the potion |
+| Tools and weapons do not wear out | Their durability stays the same |
+| Jump height, jumps in a row | Multiplies the jump height and allows further jumps in the air |
+| Movement speed | Multiplies the walking and running speed |
+| Damage dealt, damage taken | Multiplies the damage of your weapons and reduces the damage you take |
+| Reload | Reloads firearms faster or instantly |
+| Teleport to the machine | Brings you back to the machine after 5 seconds |
+
 | World | |
 | --- | --- |
+| Machine takes no damage | Protects all parts of the machine and repairs them automatically |
+| Fuel consumption | Lowers the fuel consumption of the machine and of heaters, down to 0 % |
+| Heater radius | Multiplies the range in which heaters keep you warm |
 | Kill all zombies | Kills all zombies that are currently loaded and credits them to you |
 
 | Window | |
 | --- | --- |
-| Names | Shows item names as in the game, in German or in English |
-| Language | The window is German when the item names are German, otherwise English |
+| Language | Shows the window and the item names in the language of the game, in German or in English |
 | Sorting | A click on a column title sorts the table, a second click reverses the order, a third one restores the usual order |
 | Size | The window can be resized, on small screens the content scrolls |
-| Settings | Window, columns, sorting and item names are kept for the next start |
+| Settings | Window, columns, sorting, item names and options are kept for the next start |
 | Automatic refresh | Keeps the tables up to date while you play |
 | Reload | Loads a new version of the trainer without restarting the game |
 | Diagnostics | Writes a report about the relevant game classes, changes nothing in the game |
@@ -71,13 +84,19 @@ Your antivirus program may report the trainer, even if nothing is wrong with it 
 
 **Equipped items** (marked with "E" in the game) are in "Equippable Slots" and "GearCollection". Do not change their amounts there. Add items to "Default" and equip them in the game. Repairing them is fine.
 
+**Options** work only while the trainer is open. Closing it restores the values of the game, nothing of it is stored in the save. The next start switches the same options on again. The titles of the two sections show how many are active.
+
+**Damage dealt** applies to weapons and tools. Effects like fire or poison keep their usual damage.
+
+**Fuel consumption** is not shown in the fuel menu of the game, which still displays the usual time left.
+
 **Repair machine** does not repair objects that belong to a repair quest.
 
 **Kill all zombies** affects only zombies near you that are loaded. As the kills count as yours, they can also trigger loot, statistics and achievements.
 
 **Item names:** The game loads only the texts of its active language. For other languages, the trainer may show names derived from the ID.
 
-**Multiplayer:** Use the trainer only in single player or in your own sessions with friends who agree, preferably as the host. Your own inventory is changed locally, the storage and the inventories of other players through the network functions of the game.
+**Multiplayer:** Use the trainer only in single player or in your own sessions with friends who agree, preferably as the host. Your own inventory is changed locally, the storage and the inventories of other players through the network functions of the game. God mode, damage taken, invisibility and the options for the machine, fuel and heaters need you to be the host.
 
 ### Something does not work?
 
