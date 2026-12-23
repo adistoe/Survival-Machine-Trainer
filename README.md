@@ -28,6 +28,7 @@ This is a fan project without any connection to the developer or publisher of th
 | God mode | You take no damage |
 | Invisible to enemies | Enemies ignore you, like with the potion |
 | Tools and weapons do not wear out | Their durability stays the same |
+| Unlimited stamina | Sprinting and fighting do not tire you |
 | Jump height, jumps in a row | Multiplies the jump height and allows further jumps in the air |
 | Movement speed | Multiplies the walking and running speed |
 | Glider speed | Multiplies the flying speed of the glider |
@@ -48,7 +49,8 @@ This is a fan project without any connection to the developer or publisher of th
 | Language | Shows the window and the item names in the language of the game, in German or in English |
 | Sorting | A click on a column title sorts the table, a second click reverses the order, a third one restores the usual order |
 | Size | The window can be resized, on small screens the content scrolls |
-| Settings | Window, columns, sorting, item names and options are kept for the next start |
+| Settings | Window, columns, sorting, language and all options are saved at once and kept for the next start |
+| Reset all options | Sets all options and the choice of zombies back to their default values |
 | Automatic refresh | Keeps the tables up to date while you play |
 | Reload | Loads a new version of the trainer without restarting the game |
 | Diagnostics | Writes a report about the relevant game classes, changes nothing in the game |
@@ -61,9 +63,11 @@ This is a fan project without any connection to the developer or publisher of th
 
 If the game runs in exclusive fullscreen, switch it to borderless window or use Alt+Tab to see the trainer.
 
-**Update without restarting the game:** Replace `SMTrainerCore.dll` with the new version, then click "Reload" or start `SMTrainer.exe` again. Restart the game only if `SMTrainerLoader.dll` or `SMTrainer.exe` have changed too. Keep `SMTrainer.ini`, it holds your settings.
+**Update without restarting the game:** Replace `SMTrainerCore.dll` with the new version, then click "Reload" or start `SMTrainer.exe` again. Restart the game only if `SMTrainerLoader.dll` or `SMTrainer.exe` have changed too.
 
 **Closing the window** ends the trainer. Start `SMTrainer.exe` to open it again, the game can keep running.
+
+**Settings** are stored in `%APPDATA%\Survival Machine Trainer\SMTrainer.ini`, so you can replace or move the folder of the trainer. Settings from the folder of an older version are taken over at the first start.
 
 ## Antivirus warnings
 
