@@ -2247,7 +2247,7 @@ static void ReadColumns(Table& t) {
     double all = 0; for (double s : t.share) all += s;
     for (size_t i = 0; i < t.px.size(); i++) {
         int w = ListView_GetColumnWidth(t.h, (int)i);
-        if (w != t.px[i]) t.share[i] = w * all / sum;
+        if (w != t.px[i]) { t.share[i] = w * all / sum; t.px[i] = w; }
     }
 }
 static void FitColumns(Table& t) {
@@ -2564,7 +2564,6 @@ static int g_spawnLeft, g_spawned;
 static void SpawnZombies() {
     bool ok; int n = ReadInt(hSpawnCount, ok);
     if (!ok || n < 1 || n > MAX_SPAWN) { SetStatus(T(L"Please enter a number of zombies between 1 and 100.")); return; }
-    IniSet(L"SpawnCount", n);
     g_spawnLeft = n; g_spawned = 0;
 }
 static void SpawnStep() {
@@ -2652,7 +2651,7 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (code != (o.check ? BN_CLICKED : EN_CHANGE) && code != EN_KILLFOCUS) return 0;
             ReadOptions();
             if (code == EN_KILLFOCUS && !o.check) ShowOption(o, g_extras.v[o.id]);
-            if (code != EN_CHANGE || o.check) IniSet(o.key, NumberText(g_extras.v[o.id]));
+            IniSet(o.key, NumberText(g_extras.v[o.id]));   // at once, the game can end at any time
             for (HWND s : hSection) InvalidateRect(s, nullptr, FALSE);
             return 0;
         }
@@ -2676,6 +2675,11 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case ID_FIND: FindItem(); break;
         case ID_LANG: if (code == CBN_SELCHANGE) ChooseNames(); break;
         case ID_SPAWN: SpawnZombies(); break;
+        case ID_SPAWNCOUNT: {
+            bool ok; int n = ReadInt(hSpawnCount, ok);
+            if (code == EN_CHANGE && ok && n >= 1 && n <= MAX_SPAWN) IniSet(L"SpawnCount", n);
+            break;
+        }
         case ID_ZOMBIE ... ID_ZOMBIE + ZOMBIES - 1: {
             int i = LOWORD(wp) - ID_ZOMBIE;
             if (code == BN_CLICKED) IniSet(std::wstring(L"Spawn") + kZombies[i].key, SendMessageW(hZombie[i], BM_GETCHECK, 0, 0) == BST_CHECKED);
@@ -2724,6 +2728,9 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_EXITSIZEMOVE: SaveWindow(); return 0;
+    case WM_ACTIVATE:
+        if (LOWORD(wp) == WA_INACTIVE && IsWindowVisible(h)) SaveWindow();
+        break;
     case WM_DESTROY:
         KillTimer(h, AUTO_TIMER); KillTimer(h, START_TIMER); KillTimer(h, EXTRAS_TIMER);
         PostQuitMessage(0);
