@@ -1373,6 +1373,7 @@ enum {
     O_GOD, O_INVISIBLE,
     O_NOWEAR,
     O_INSTANT,
+    O_STAMINA,
     O_JUMP, O_JUMPS,
     O_SPEED,
     O_GLIDE,
@@ -1384,6 +1385,7 @@ enum {
 };
 static const double kOff[OPTIONS] = {
     0, 0,
+    0,
     0,
     0,
     1, 1,
@@ -1438,7 +1440,7 @@ static std::vector<Il2CppObject*> HeldObjects(Held& held, const char* className,
 }
 
 // Components of the local player
-enum { P_SAVE, P_HEALTH, P_MOVE, P_SCALING, P_SKIN, P_COUNT };
+enum { P_SAVE, P_HEALTH, P_MOVE, P_SCALING, P_SKIN, P_STAMINA, P_COUNT };
 static Held g_player;
 static Il2CppObject* Component(Il2CppObject* go, const char* ns, const char* className) {
     Il2CppClass* k = FindClass(ns, className);
@@ -1467,6 +1469,7 @@ static Il2CppObject* Player(int part) {
             parts[P_MOVE] = Component(go, "Opsive", "UltimateCharacterLocomotion");
             parts[P_SCALING] = Component(go, "", "LocalCombatScaling");
             parts[P_SKIN] = Component(go, "", "SkinManager");
+            parts[P_STAMINA] = Component(go, "", "StaminaController");
             g_player.Set(parts);
         } else g_player.Clear();
     }
@@ -1523,6 +1526,14 @@ static void UpdateHealth(const Extras& x) {
         if (Il2CppObject* s = Player(P_SKIN)) SetBool(s, "SetInvisible", x.On(O_INVISIBLE));   // look of the potion
     }
     g_invisibleOn = x.On(O_INVISIBLE);
+}
+
+// Stamina is refilled faster than sprinting or fighting can use it up.
+static void UpdateStamina() {
+    Il2CppObject* s = Player(P_STAMINA);
+    float cur = HealthVal(s, "get_Value"), mx = HealthVal(s, "get_MaxValue");
+    if (!s || mx <= 0 || cur >= mx) return;
+    if (const MethodInfo* m = FindMethod(il2cpp_object_get_class(s), "set_Value", 1)) Call(m, s, {&mx}); else LogOnce("method not found: set_Value");
 }
 
 static void UpdateJump(const Extras& x) {
@@ -1680,6 +1691,7 @@ static void MT_Extras(const Extras& x) {
     bool slow = GetTickCount() - slowAt >= 1000;
     if (slow) slowAt = GetTickCount();
     UpdateHealth(x);
+    if (x.On(O_STAMINA)) UpdateStamina();
     if (slow) UpdateJump(x);
     if (slow) UpdateSpeed(x);
     if (slow) UpdateGlider(x);
@@ -2088,6 +2100,7 @@ static Option g_options[] = {
     {O_INVISIBLE, SEC_PLAYER, L"Invisible", L"Invisible to enemies", true},
     {O_NOWEAR, SEC_PLAYER, L"NoWear", L"Tools and weapons do not wear out", true},
     {O_INSTANT, SEC_PLAYER, L"InstantReload", L"Instant reload", true},
+    {O_STAMINA, SEC_PLAYER, L"Stamina", L"Unlimited stamina", true},
     {O_JUMP, SEC_PLAYER, L"JumpHeight", L"Jump height \u00D7", false, 1, 20, L""},
     {O_JUMPS, SEC_PLAYER, L"Jumps", L"Jumps in a row", false, 1, 99, L""},
     {O_SPEED, SEC_PLAYER, L"MoveSpeed", L"Movement speed \u00D7", false, 1, 10, L""},
@@ -2215,7 +2228,7 @@ static int Arrange(int cw, int tableH, bool apply) {
             }
             // Check boxes first, then the numbers, each in as many columns as fit
             for (bool check : {true, false}) {
-                int n = std::max(1, std::min(k == SEC_WORLD ? 2 : 4, w / S(check ? 250 : 206))), i = 0;
+                int n = std::max(1, std::min(k == SEC_WORLD ? 2 : 5, w / S(check ? 250 : 206))), i = 0;
                 for (auto& o : g_options) {
                     if (o.section != k || o.check != check) continue;
                     int x = x0 + (i % n) * (w / n), yy = b + i / n * S(check ? 28 : 34); i++;
