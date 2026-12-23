@@ -2802,12 +2802,26 @@ static DWORD WINAPI UiThread(LPVOID ready) {
     return 0;
 }
 
+// The settings are kept in the user profile, so that they survive replacing the folder of the trainer.
+// Settings of older versions, which were in that folder, are taken over.
+static void FindSettings(const wchar_t* dir) {
+    wchar_t old[MAX_PATH + 32], base[MAX_PATH];
+    swprintf(old, MAX_PATH + 32, L"%lsSMTrainer.ini", dir);
+    wcscpy(g_iniPath, old);
+    DWORD n = GetEnvironmentVariableW(L"APPDATA", base, MAX_PATH);
+    if (!n || n > MAX_PATH - 40) return;
+    std::wstring folder = std::wstring(base) + L"\\Survival Machine Trainer", file = folder + L"\\SMTrainer.ini";
+    if (!CreateDirectoryW(folder.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) { Log("Settings folder not available (%lu)", GetLastError()); return; }
+    if (CopyFileW(old, file.c_str(), TRUE)) Log("Settings taken over from the folder of the trainer");
+    wcscpy(g_iniPath, file.c_str());
+}
+
 extern "C" __declspec(dllexport) bool CoreStart(LoaderApi* api) {
     if (!api || api->version != SMTRAINER_LOADER_API_VERSION) return false;
     g_api = api;
     swprintf(g_logPath, MAX_PATH, L"%lsSMTrainer.log", api->dir);
-    swprintf(g_iniPath, MAX_PATH + 32, L"%lsSMTrainer.ini", api->dir);
     Log("Editor %ls started", VERSION);
+    FindSettings(api->dir);
     HMODULE ga = GetModuleHandleW(L"GameAssembly.dll");
     char missing[1024];
     if (!ga || !il2cpp_load_api(ga, missing, sizeof(missing))) {
