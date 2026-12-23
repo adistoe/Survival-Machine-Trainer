@@ -1713,7 +1713,7 @@ struct ZombieType { int type; const wchar_t* key; const wchar_t* label; };
 static const ZombieType kZombies[] = {
     {0, L"Basic", L"Normal"}, {1, L"Armored", L"Armored"}, {2, L"Range", L"Ranged"}, {3, L"Bomber", L"Sticky bomber"},
     {4, L"GraveDigger", L"Grave digger"}, {5, L"Stinker", L"Stinker"}, {8, L"Healer", L"Healer"}};
-static const int ZOMBIES = sizeof(kZombies) / sizeof(*kZombies), MAX_SPAWN = 100;
+static const int ZOMBIES = sizeof(kZombies) / sizeof(*kZombies), MAX_SPAWN = 100, SPAWN_DEFAULT = 5;
 
 // Spawns up to count zombies of random types out of the given ones around the player. Returns how many appeared.
 static int MT_SpawnZombies(int count, const std::vector<int>& types, std::wstring& problem) {
@@ -1782,7 +1782,7 @@ static bool RunOnMain(std::function<void()> fn, UINT timeoutMs = 15000) {
 enum {
     ID_COLLS = 100, ID_ITEMS, ID_REFRESH, ID_AMOUNT, ID_SETAMOUNT, ID_DELETE,
     ID_SEARCH, ID_DEFS, ID_ADDAMOUNT, ID_ADD, ID_COLLSEARCH, ID_DIAG, ID_RELOAD, ID_FIND, ID_REPAIR, ID_REPAIRALL, ID_LANG, ID_MACHINE, ID_KILLALL, ID_TELEPORT,
-    ID_SPAWN, ID_SPAWNCOUNT, ID_ZOMBIE, ID_SECTION = ID_ZOMBIE + 20, ID_OPTION = ID_SECTION + 10
+    ID_RESET, ID_SPAWN, ID_SPAWNCOUNT, ID_ZOMBIE, ID_SECTION = ID_ZOMBIE + 20, ID_OPTION = ID_SECTION + 10
 };
 static const UINT WM_TRAINER_STOP = WM_APP + 0x3B0, WM_CHECK_SELECTION = WM_APP + 0x3B1;
 static HWND g_wnd, g_content, g_bar, hColls, hCollSearch, hItems, hAmount, hSearch, hDefs, hAddAmount, hStatus, hLang, hSection[2];
@@ -2265,7 +2265,8 @@ static void Layout() {
     int barH = S(46);
     MoveWindow(g_bar, 0, rc.bottom - barH, rc.right, barH, TRUE);
     MoveWindow(g_content, 0, 0, rc.right, std::max(0, (int)rc.bottom - barH), TRUE);
-    MoveWindow(hStatus, S(18), S(14), rc.right - S(36), S(20), TRUE);
+    MoveWindow(hStatus, S(18), S(14), rc.right - S(240), S(20), TRUE);
+    MoveWindow(GetDlgItem(g_bar, ID_RESET), rc.right - S(206), S(8), S(190), S(30), TRUE);
     int tableH = 0;
     for (int pass = 0; pass < 2; pass++) {                    // the scroll bar takes width, so measure again once it shows
         RECT cr; GetClientRect(g_content, &cr);
@@ -2408,8 +2409,8 @@ static HWND Label(const wchar_t* text, HFONT font = nullptr, bool muted = false)
     return h;
 }
 static HWND Edit(int id, DWORD style) { return MakeCtl(L"EDIT", L"", style | ES_AUTOHSCROLL | WS_TABSTOP, id, nullptr, WS_EX_CLIENTEDGE); }
-static HWND Button(const wchar_t* text, int id) {
-    HWND h = MakeCtl(L"BUTTON", text, BS_OWNERDRAW | WS_TABSTOP, id);
+static HWND Button(const wchar_t* text, int id, HWND parent = nullptr) {
+    HWND h = MakeCtl(L"BUTTON", text, BS_OWNERDRAW | WS_TABSTOP, id, nullptr, 0, parent);
     pSetWindowSubclass(h, ButtonProc, 1, 0);
     return h;
 }
@@ -2456,12 +2457,13 @@ static void CreateControls() {
     hZombieHead = Label(L"Zombies", g_fontBold); hZombieHint = Label(L"Kills all zombies nearby and credits them to you.", nullptr, true);
     Button(L"Kill all zombies", ID_KILLALL);
     hStatus = MakeCtl(L"STATIC", L"", SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS, 0, nullptr, 0, g_bar);
+    Button(L"Reset all options", ID_RESET, g_bar);
     for (int i = 0; i < ZOMBIES; i++) {
         hZombie[i] = MakeCtl(L"BUTTON", kZombies[i].label, BS_AUTOCHECKBOX | WS_TABSTOP, ID_ZOMBIE + i);
         SendMessageW(hZombie[i], BM_SETCHECK, IniInt(std::wstring(L"Spawn") + kZombies[i].key, 1) ? BST_CHECKED : BST_UNCHECKED, 0);
     }
     hSpawnLabel = Label(L"Number:"); hSpawnCount = Edit(ID_SPAWNCOUNT, ES_NUMBER | ES_CENTER); SendMessageW(hSpawnCount, EM_SETLIMITTEXT, 3, 0);
-    SetWindowTextW(hSpawnCount, std::to_wstring(std::min(std::max(IniInt(L"SpawnCount", 5), 1), MAX_SPAWN)).c_str());
+    SetWindowTextW(hSpawnCount, std::to_wstring(std::min(std::max(IniInt(L"SpawnCount", SPAWN_DEFAULT), 1), MAX_SPAWN)).c_str());
     Button(L"Spawn zombies", ID_SPAWN);
     Button(L"Teleport to the machine", ID_TELEPORT);
     hTeleport = Label(L"Works like \u201CUnstuck\u201D in the menu of the game, after 5 seconds.", nullptr, true);
@@ -2578,6 +2580,17 @@ static void SpawnStep() {
     g_spawnLeft = problem.empty() ? g_spawnLeft - want : 0;
     SetStatus((g_spawned || problem.empty() ? std::to_wstring(g_spawned) + T(L" zombies spawned. ") : L"") + problem);
 }
+// Options and the choice of zombies; the window, its tables and the language stay as they are.
+static void ResetOptions() {
+    if (MessageBoxW(g_wnd, T(L"Reset all options to their default values?"), T(L"Reset all options"), MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+    g_spawnLeft = 0;
+    for (auto& o : g_options) { ShowOption(o, kOff[o.id]); IniSet(o.key, NumberText(kOff[o.id])); }
+    ReadOptions();                    // UpdateExtras() then restores the values of the game
+    for (int i = 0; i < ZOMBIES; i++) { SendMessageW(hZombie[i], BM_SETCHECK, BST_CHECKED, 0); IniSet(std::wstring(L"Spawn") + kZombies[i].key, 1); }
+    SetWindowTextW(hSpawnCount, std::to_wstring(SPAWN_DEFAULT).c_str()); IniSet(L"SpawnCount", SPAWN_DEFAULT);
+    for (HWND s : hSection) InvalidateRect(s, nullptr, FALSE);
+    SetStatus(T(L"All options are back to their default values."));
+}
 static void ChooseNames() {
     int lang = (int)SendMessageW(hLang, CB_GETCURSEL, 0, 0);
     IniSet(L"Names", lang);
@@ -2674,6 +2687,7 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case ID_ADD: AddItem(); break;
         case ID_FIND: FindItem(); break;
         case ID_LANG: if (code == CBN_SELCHANGE) ChooseNames(); break;
+        case ID_RESET: ResetOptions(); break;
         case ID_SPAWN: SpawnZombies(); break;
         case ID_SPAWNCOUNT: {
             bool ok; int n = ReadInt(hSpawnCount, ok);
