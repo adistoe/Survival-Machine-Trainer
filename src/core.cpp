@@ -1381,6 +1381,7 @@ enum {
     O_RELOAD,
     O_MACHINE,
     O_GEAR1, O_GEAR2, O_GEAR3,
+    O_TIME,
     O_FUEL, O_HEAT,
     OPTIONS
 };
@@ -1396,6 +1397,7 @@ static const double kOff[OPTIONS] = {
     1,
     0,
     1, 1, 1,
+    0,
     100, 1,
 };
 struct Extras { double v[OPTIONS]; bool On(int o) const { return v[o] != kOff[o]; } };
@@ -1707,6 +1709,23 @@ static void UpdateGears(const Extras& x) {
     }
 }
 
+// Keeps the time of day. The time itself is set back, as the machine stops when the clock of the game has no speed.
+static Held g_clock;
+static struct { Il2CppObject* clock; uint64_t time; int32_t stage; } g_frozen;
+static void UpdateTime() {
+    std::vector<Il2CppObject*> clocks = HeldObjects(g_clock, "DayAndNightTimeMenager", 2000);
+    if (clocks.empty()) { g_frozen = {}; return; }
+    Il2CppObject* c = clocks[0];
+    uint64_t* time = (uint64_t*)FieldPtr(c, "currentTime");            // DateTime: 100 ns steps, the upper two bits are flags
+    int32_t* stage = (int32_t*)FieldPtr(c, "_currentDayStage");
+    if (!time || !stage) { LogOnce("clock of the game not found"); return; }
+    if (!BoolCall(c, "get_HasStateAuthority")) return;
+    const uint64_t ticks = ~0ULL >> 2, now = *time & ticks, kept = g_frozen.time & ticks, tenMinutes = 6000000000ULL;
+    // Jumps made by the game count, and day or night that has just begun is kept instead of starting again and again
+    if (g_frozen.clock != c || g_frozen.stage != *stage || (now > kept ? now - kept : kept - now) > tenMinutes) g_frozen = {c, *time, *stage};
+    else *time = g_frozen.time;
+}
+
 static void MT_Extras(const Extras& x) {
     std::string err;
     if (!InitApi(err)) return;
@@ -1724,6 +1743,7 @@ static void MT_Extras(const Extras& x) {
     if (x.On(O_FUEL)) UpdateFuel(x.v[O_FUEL] / 100); else g_energy.clear();
     if (slow && (x.On(O_HEAT) || g_heaters.at)) UpdateHeaters(x.v[O_HEAT]);
     if (slow && (x.On(O_GEAR1) || x.On(O_GEAR2) || x.On(O_GEAR3) || g_drive.at)) UpdateGears(x);
+    if (x.On(O_TIME)) UpdateTime(); else g_frozen = {};
 }
 
 // Puts everything back to the values of the game.
@@ -1739,7 +1759,7 @@ static void MT_ExtrasOff() {
     if (!g_protected.empty()) UpdateMachine(false);
     if (g_heaters.at) UpdateHeaters(1);
     if (g_drive.at) UpdateGears(x);
-    g_energy.clear(); g_engine.Clear(); g_burners.Clear(); g_heaters.Clear(); g_drive.Clear();
+    g_energy.clear(); g_engine.Clear(); g_burners.Clear(); g_heaters.Clear(); g_drive.Clear(); g_clock.Clear(); g_frozen = {};
     g_tweaks.clear();
     g_player.Clear();
 }
@@ -2133,6 +2153,7 @@ static Option g_options[] = {
     {O_TAKE, SEC_PLAYER, L"DamageTaken", L"Damage taken", false, 0, 100, L"%"},
     {O_RELOAD, SEC_PLAYER, L"ReloadSpeed", L"Reload speed \u00D7", false, 1, 20, L""},
     {O_MACHINE, SEC_WORLD, L"ProtectMachine", L"Machine takes no damage", true},
+    {O_TIME, SEC_WORLD, L"FreezeTime", L"Freeze the time of day", true},
     {O_GEAR1, SEC_WORLD, L"MachineSpeed1", L"Gear 1 speed \u00D7", false, 0.1, 5, L""},
     {O_GEAR2, SEC_WORLD, L"MachineSpeed2", L"Gear 2 speed \u00D7", false, 0.1, 5, L""},
     {O_GEAR3, SEC_WORLD, L"MachineSpeed3", L"Gear 3 speed \u00D7", false, 0.1, 5, L""},
@@ -2518,7 +2539,7 @@ static void CreateControls() {
     ReadOptions();
     for (int k = 0; k < SECTIONS; k++) {
         g_open[k] = IniInt(L"SectionOpen" + std::to_wstring(k), 1) != 0;
-        hSection[k] = Button(k == SEC_PLAYER ? L"Player and weapons" : L"Machine and zombies", ID_SECTION + k);
+        hSection[k] = Button(k == SEC_PLAYER ? L"Player and weapons" : L"Machine, zombies and time", ID_SECTION + k);
     }
     ApplyUiLanguage(true);
     { int n = IniInt(L"Names", 0); SendMessageW(hLang, CB_SETCURSEL, n > 0 && n < 3 ? n : 0, 0); }
