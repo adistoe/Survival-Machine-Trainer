@@ -1382,6 +1382,7 @@ enum {
     O_MACHINE,
     O_GEAR1, O_GEAR2, O_GEAR3,
     O_TIME,
+    O_CALM,
     O_FUEL, O_HEAT,
     OPTIONS
 };
@@ -1397,6 +1398,7 @@ static const double kOff[OPTIONS] = {
     1,
     0,
     1, 1, 1,
+    0,
     0,
     100, 1,
 };
@@ -1726,6 +1728,36 @@ static void UpdateTime() {
     else *time = g_frozen.time;
 }
 
+// No new zombies: the game activates its areas only near a player, so without that distance they stay empty,
+// and a night of the zombies is a normal one for a machine without weak points.
+static Held g_areas, g_nights, g_weakPoints;                         // g_weakPoints: clock of the game, its weak points
+static void (*pFieldSet)(Il2CppObject*, void*, void*);
+static void SetWeakPoints(Il2CppObject* clock, Il2CppObject* points) {
+    Il2CppObject** p = (Il2CppObject**)FieldPtr(clock, "_weakPoints");
+    void* f = nullptr;
+    for (Il2CppClass* k = il2cpp_object_get_class(clock); k && !f; k = il2cpp_class_get_parent(k)) f = il2cpp_class_get_field_from_name(k, "_weakPoints");
+    if (pFieldSet && f) pFieldSet(clock, f, points); else if (p) *p = points;
+}
+static void UpdateCalm(bool on) {
+    for (Il2CppObject* a : HeldObjects(g_areas, "ChaseAreaActivator", 2000))
+        SetField<float>(a, "distanceToActivateArea", on ? 0 : Original<float>(a, "distanceToActivateArea"));
+    if (!on) {
+        if (g_weakPoints.objects.size() == 2 && Alive(g_weakPoints.objects[0]) && !FieldObj(g_weakPoints.objects[0], "_weakPoints"))
+            SetWeakPoints(g_weakPoints.objects[0], g_weakPoints.objects[1]);
+        g_weakPoints.Clear(); g_areas.Clear(); g_nights.Clear();
+        return;
+    }
+    for (Il2CppObject* c : HeldObjects(g_clock, "DayAndNightTimeMenager", 2000)) {
+        if (!FieldPtr(c, "_weakPoints")) { LogOnce("weak points not found"); continue; }
+        if (!BoolCall(c, "get_HasStateAuthority")) return;
+        if (Il2CppObject* points = FieldObj(c, "_weakPoints")) { g_weakPoints.Set({c, points}); SetWeakPoints(c, nullptr); }
+    }
+    for (Il2CppObject* n : HeldObjects(g_nights, "VehicleCombatManager", 2000)) {
+        int32_t* wave = (int32_t*)FieldPtr(n, "currentWaveStatus");      // 3 = waiting for the night, 4 = over
+        if (wave && *wave < 3) CallByName(n, "StopNight");               // an attack is going on: no more waves
+    }
+}
+
 static void MT_Extras(const Extras& x) {
     std::string err;
     if (!InitApi(err)) return;
@@ -1744,6 +1776,7 @@ static void MT_Extras(const Extras& x) {
     if (slow && (x.On(O_HEAT) || g_heaters.at)) UpdateHeaters(x.v[O_HEAT]);
     if (slow && (x.On(O_GEAR1) || x.On(O_GEAR2) || x.On(O_GEAR3) || g_drive.at)) UpdateGears(x);
     if (x.On(O_TIME)) UpdateTime(); else g_frozen = {};
+    if (slow && (x.On(O_CALM) || g_areas.at)) UpdateCalm(x.On(O_CALM));
 }
 
 // Puts everything back to the values of the game.
@@ -1759,6 +1792,7 @@ static void MT_ExtrasOff() {
     if (!g_protected.empty()) UpdateMachine(false);
     if (g_heaters.at) UpdateHeaters(1);
     if (g_drive.at) UpdateGears(x);
+    if (g_areas.at) UpdateCalm(false);
     g_energy.clear(); g_engine.Clear(); g_burners.Clear(); g_heaters.Clear(); g_drive.Clear(); g_clock.Clear(); g_frozen = {};
     g_tweaks.clear();
     g_player.Clear();
@@ -2154,6 +2188,7 @@ static Option g_options[] = {
     {O_RELOAD, SEC_PLAYER, L"ReloadSpeed", L"Reload speed \u00D7", false, 1, 20, L""},
     {O_MACHINE, SEC_WORLD, L"ProtectMachine", L"Machine takes no damage", true},
     {O_TIME, SEC_WORLD, L"FreezeTime", L"Freeze the time of day", true},
+    {O_CALM, SEC_WORLD, L"NoNewZombies", L"No new zombies", true},
     {O_GEAR1, SEC_WORLD, L"MachineSpeed1", L"Gear 1 speed \u00D7", false, 0.1, 5, L""},
     {O_GEAR2, SEC_WORLD, L"MachineSpeed2", L"Gear 2 speed \u00D7", false, 0.1, 5, L""},
     {O_GEAR3, SEC_WORLD, L"MachineSpeed3", L"Gear 3 speed \u00D7", false, 0.1, 5, L""},
@@ -2272,6 +2307,8 @@ static int Arrange(int cw, int tableH, bool apply) {
                 int sx = beside ? x + S(218) : x, sy = beside ? b - S(50) : spawnEnd;
                 Put(ID_SPAWN, sx, sy, S(190), S(36)); Put(hSpawnLabel, sx + S(202), sy + S(9), S(60), S(20)); Put(hSpawnCount, sx + S(264), sy + S(6), S(54), S(24));
                 if (!beside) spawnEnd += S(44);
+                for (auto& o : g_options) if (o.id == O_CALM) Put(o.h, x, spawnEnd + S(2), pw, S(24));
+                spawnEnd += S(34);
                 w = half - 2 * P;
             }
             // Check boxes first, then the numbers, each in as many columns as fit
@@ -2279,7 +2316,7 @@ static int Arrange(int cw, int tableH, bool apply) {
             for (bool check : {true, false}) {
                 int n = std::max(1, std::min(k == SEC_WORLD ? 3 : 5, w / (check ? S(250) : lw + S(74)))), i = 0;
                 for (auto& o : g_options) {
-                    if (o.section != k || o.check != check) continue;
+                    if (o.section != k || o.check != check || o.id == O_CALM) continue;
                     int x = x0 + (i % n) * (w / n), yy = b + i / n * S(check ? 28 : 34); i++;
                     if (check) Put(o.h, x, yy, w / n - S(8), S(24));
                     else { Put(o.hLabel, x, yy + S(6), lw - S(2), S(20)); Put(o.h, x + lw, yy + S(2), S(50), S(24)); Put(o.hUnit, x + lw + S(54), yy + S(6), S(18), S(20)); }
@@ -2906,6 +2943,7 @@ extern "C" __declspec(dllexport) bool CoreStart(LoaderApi* api) {
         return false;
     }
     pHandleNew = (decltype(pHandleNew))(void*)GetProcAddress(ga, "il2cpp_gchandle_new");
+    pFieldSet = (decltype(pFieldSet))(void*)GetProcAddress(ga, "il2cpp_field_set_value_object");
     pHandleFree = (decltype(pHandleFree))(void*)GetProcAddress(ga, "il2cpp_gchandle_free");
     HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     g_uiThread = CreateThread(nullptr, 0, UiThread, ready, 0, &g_uiThreadId);

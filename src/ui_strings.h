@@ -61,6 +61,7 @@ static const UiString kUiStrings[] = {
     {L"Gear 2 speed \u00D7", L"Tempo Stufe 2 \u00D7"},
     {L"Gear 3 speed \u00D7", L"Tempo Stufe 3 \u00D7"},
     {L"Freeze the time of day", L"Tageszeit einfrieren"},
+    {L"No new zombies", L"Keine neuen Zombies"},
     {L"Fuel consumption", L"Treibstoffverbrauch"},
     {L"Heater radius \u00D7", L"Heizradius \u00D7"},
     {L"Movement speed \u00D7", L"Laufgeschwindigkeit \u00D7"},
