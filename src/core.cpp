@@ -1383,6 +1383,7 @@ enum {
     O_GEAR1, O_GEAR2, O_GEAR3,
     O_TIME,
     O_CALM,
+    O_WEATHER,
     O_FUEL, O_HEAT,
     OPTIONS
 };
@@ -1398,6 +1399,7 @@ static const double kOff[OPTIONS] = {
     1,
     0,
     1, 1, 1,
+    0,
     0,
     0,
     100, 1,
@@ -1758,6 +1760,59 @@ static void UpdateCalm(bool on) {
     }
 }
 
+// Weather that stays. Rain has a switch of its own, the blizzard follows its times, which the game shares with all players.
+enum { WEATHER_GAME, WEATHER_CLEAR, WEATHER_RAIN, WEATHER_BLIZZARD };
+struct Storm {
+    float start, end; int32_t forced;
+    bool operator==(const Storm& s) const { return std::fabs(start - s.start) < 0.1f && std::fabs(end - s.end) < 0.1f && !forced == !s.forced; }
+};
+static Held g_weather;
+static bool g_stormOn; static int g_weatherNow; static Storm g_stormSet, g_stormOriginal;
+static void SetStorm(Il2CppObject* w, Storm s) {
+    Il2CppClass* k = il2cpp_object_get_class(w);
+    const MethodInfo *start = FindMethod(k, "set_stormStartMinute", 1), *end = FindMethod(k, "set_stormEndMinute", 1), *forced = FindMethod(k, "set__isForced", 1);
+    if (!start || !end || !forced) { LogOnce("blizzard not found"); return; }
+    Call(start, w, {&s.start}); Call(end, w, {&s.end}); Call(forced, w, {&s.forced});
+}
+// The game blends slowly between two kinds of weather, with fog or darkness in between. This ends the blending.
+static void FinishWeatherChange(Il2CppObject* w) {
+    Il2CppObject* sky = FieldObj(w, "weatherController");
+    uint8_t* changing = (uint8_t*)FieldPtr(sky, "m_isWeatherChanging");
+    float* start = (float*)FieldPtr(sky, "m_weatherTransitionStart");
+    if (!changing || !start) { LogOnce("change of the weather not found"); return; }
+    if (*changing) *start = -1e9f;
+}
+static void UpdateWeather(int weather) {
+    for (Il2CppObject* w : HeldObjects(g_weather, "WeatherManager", 2000)) {
+        uint8_t *rain = (uint8_t*)FieldPtr(w, "_rainActive"), *keep = (uint8_t*)FieldPtr(w, "_rainForced"), *blizzard = (uint8_t*)FieldPtr(w, "_blizzardActive");
+        if (!rain || !keep || !blizzard) { LogOnce("weather not found"); continue; }
+        bool changed = weather != g_weatherNow;
+        if (BoolCall(w, "get_HasStateAuthority")) {
+            Il2CppObject* f = CallByName(w, "get__isForced");
+            Storm now{HealthVal(w, "get_stormStartMinute"), HealthVal(w, "get_stormEndMinute"), f ? *(int32_t*)il2cpp_object_unbox(f) : 0};
+            bool ours = g_stormOn && now == g_stormSet;
+            if (weather == WEATHER_GAME) { if (ours) SetStorm(w, g_stormOriginal); }
+            else {
+                if (!ours) {                                             // also the new times that the game picks every day
+                    if (g_stormOn && !now.forced == !g_stormSet.forced) now.forced = g_stormOriginal.forced;
+                    g_stormOriginal = now;
+                }
+                const Storm set = weather == WEATHER_BLIZZARD ? Storm{0, 10000, 1} : Storm{-1, -1, 0};
+                if (!ours || !(g_stormSet == set)) { SetStorm(w, set); changed = true; }
+                g_stormSet = set;
+                g_stormOn = true;
+            }
+        }
+        *keep = weather != WEATHER_GAME;
+        if (weather != WEATHER_RAIN && *rain) CallByName(w, "DisableRain");
+        if (changed) CallByName(w, "UpdateWeatherForCurrentTime");       // starts or ends a blizzard, and goes back to the rain of the game
+        if (weather == WEATHER_RAIN && !*rain && !*blizzard) CallByName(w, "EnableRain");
+        FinishWeatherChange(w);
+    }
+    g_weatherNow = weather;
+    if (weather == WEATHER_GAME) { g_stormOn = false; g_weather.Clear(); }
+}
+
 static void MT_Extras(const Extras& x) {
     std::string err;
     if (!InitApi(err)) return;
@@ -1777,6 +1832,7 @@ static void MT_Extras(const Extras& x) {
     if (slow && (x.On(O_GEAR1) || x.On(O_GEAR2) || x.On(O_GEAR3) || g_drive.at)) UpdateGears(x);
     if (x.On(O_TIME)) UpdateTime(); else g_frozen = {};
     if (slow && (x.On(O_CALM) || g_areas.at)) UpdateCalm(x.On(O_CALM));
+    if ((slow || x.v[O_WEATHER] != g_weatherNow) && (x.On(O_WEATHER) || g_weather.at)) UpdateWeather((int)x.v[O_WEATHER]);
 }
 
 // Puts everything back to the values of the game.
@@ -1793,6 +1849,7 @@ static void MT_ExtrasOff() {
     if (g_heaters.at) UpdateHeaters(1);
     if (g_drive.at) UpdateGears(x);
     if (g_areas.at) UpdateCalm(false);
+    if (g_weather.at) UpdateWeather(WEATHER_GAME);
     g_energy.clear(); g_engine.Clear(); g_burners.Clear(); g_heaters.Clear(); g_drive.Clear(); g_clock.Clear(); g_frozen = {};
     g_tweaks.clear();
     g_player.Clear();
@@ -2197,10 +2254,11 @@ struct Option {
     int id, section;
     const wchar_t* key;               // name in the settings
     const wchar_t* label;
-    bool check;                       // check box, otherwise a number
+    bool check;                       // check box, otherwise a number, or a list if there is no unit
     double min, max;
     const wchar_t* unit;
     HWND h, hLabel, hUnit;
+    bool List() const { return !check && !unit; }
 };
 static Option g_options[] = {
     {O_GOD, SEC_PLAYER, L"GodMode", L"God mode", true},
@@ -2218,6 +2276,7 @@ static Option g_options[] = {
     {O_MACHINE, SEC_WORLD, L"ProtectMachine", L"Machine takes no damage", true},
     {O_TIME, SEC_WORLD, L"FreezeTime", L"Freeze time", true},
     {O_CALM, SEC_WORLD, L"NoNewZombies", L"No new zombies", true},
+    {O_WEATHER, SEC_WORLD, L"Weather", L"Weather:", false, 0, 3, nullptr},
     {O_GEAR1, SEC_WORLD, L"MachineSpeed1", L"Gear 1 speed \u00D7", false, 0.1, 5, L""},
     {O_GEAR2, SEC_WORLD, L"MachineSpeed2", L"Gear 2 speed \u00D7", false, 0.1, 5, L""},
     {O_GEAR3, SEC_WORLD, L"MachineSpeed3", L"Gear 3 speed \u00D7", false, 0.1, 5, L""},
@@ -2230,6 +2289,7 @@ static bool g_filling;                // a field is being set by code
 
 static double OptionValue(const Option& o) {
     if (o.check) return SendMessageW(o.h, BM_GETCHECK, 0, 0) == BST_CHECKED;
+    if (o.List()) return std::max(0, (int)SendMessageW(o.h, CB_GETCURSEL, 0, 0));
     wchar_t t[16]; GetWindowTextW(o.h, t, 16);
     for (wchar_t* c = t; *c; c++) if (*c == L',') *c = L'.';
     wchar_t* end = nullptr; double v = wcstod(t, &end);
@@ -2240,7 +2300,9 @@ static double OptionValue(const Option& o) {
 static std::wstring NumberText(double v) { wchar_t t[32]; swprintf(t, 32, L"%g", std::round(v * 100) / 100); return t; }
 static void ShowOption(const Option& o, double v) {
     g_filling = true;
-    if (o.check) SendMessageW(o.h, BM_SETCHECK, v != 0 ? BST_CHECKED : BST_UNCHECKED, 0); else SetWindowTextW(o.h, NumberText(v).c_str());
+    if (o.check) SendMessageW(o.h, BM_SETCHECK, v != 0 ? BST_CHECKED : BST_UNCHECKED, 0);
+    else if (o.List()) SendMessageW(o.h, CB_SETCURSEL, (WPARAM)v, 0);
+    else SetWindowTextW(o.h, NumberText(v).c_str());
     g_filling = false;
 }
 static void ReadOptions() {
@@ -2345,7 +2407,7 @@ static int Arrange(int cw, int tableH, bool apply) {
             for (bool check : {true, false}) {
                 int n = std::max(1, std::min(k == SEC_WORLD ? 3 : 5, w / (check ? S(250) : lw + S(74)))), i = 0;
                 for (auto& o : g_options) {
-                    if (o.section != k || o.check != check || o.id == O_CALM || o.id == O_TIME) continue;
+                    if (o.section != k || o.check != check || o.id == O_CALM || o.id == O_TIME || o.List()) continue;
                     int x = x0 + (i % n) * (w / n), yy = b + i / n * S(check ? 28 : 34); i++;
                     if (check) Put(o.h, x, yy, w / n - S(8), S(24));
                     else { Put(o.hLabel, x, yy + S(6), lw - S(2), S(20)); Put(o.h, x + lw, yy + S(2), S(50), S(24)); Put(o.hUnit, x + lw + S(54), yy + S(6), S(18), S(20)); }
@@ -2355,12 +2417,17 @@ static int Arrange(int cw, int tableH, bool apply) {
             if (k == SEC_PLAYER) { Put(tele[1], x0, b + S(2), S(240), S(36)); Put(tele[0], x0 + S(254), b + S(11), w - S(254), S(20)); b += S(44); }
             b = std::max(b, spawnEnd); c.lineEnd = b - S(4);
             if (k == SEC_WORLD) {
+                const int half = iw / 2;
                 b += S(8);
                 Put(hTimeLabel, x0, b + S(8), S(84), S(20));
                 int x = x0 + S(86);
                 for (int id : {(int)ID_DAY, (int)ID_DUSK, (int)ID_NIGHT}) { Put(id, x, b, S(86), S(34)); x += S(92); }
                 Put(hMiddle, x + S(8), b + S(5), S(112), S(24));
                 for (auto& o : g_options) if (o.id == O_TIME) Put(o.h, x + S(122), b + S(5), S(126), S(24));
+                bool beside = half - 2 * P >= S(612);                      // the weather in the right half if there is room
+                x = beside ? x0 + half : x0;
+                if (!beside) b += S(42);
+                for (auto& o : g_options) if (o.List()) { Put(o.hLabel, x, b + S(8), S(84), S(20)); Put(o.h, x + S(86), b + S(5), S(206), S(200)); }
                 b += S(42);
             }
             c.r.bottom = b + S(8);
@@ -2566,6 +2633,12 @@ static HWND MakeTable(Table& t, int id) {
     return t.h;
 }
 
+static void FillWeather(HWND h) {
+    int sel = (int)SendMessageW(h, CB_GETCURSEL, 0, 0);
+    SendMessageW(h, CB_RESETCONTENT, 0, 0);
+    for (const wchar_t* t : {L"As in game", L"Always clear", L"Always rain", L"Always blizzard"}) SendMessageW(h, CB_ADDSTRING, 0, (LPARAM)T(t));
+    SendMessageW(h, CB_SETCURSEL, std::max(sel, 0), 0);
+}
 static void CreateControls() {
     hTitle = Label(L"Survival Machine Trainer", g_fontTitle);
     hSub = Label(L"", nullptr, true); SetWindowTextW(hSub, (std::wstring(L"Survival Machine \u00B7 ") + VERSION).c_str());
@@ -2609,6 +2682,10 @@ static void CreateControls() {
     for (auto& o : g_options) {
         int id = ID_OPTION + o.id;
         if (o.check) o.h = MakeCtl(L"BUTTON", o.label, BS_AUTOCHECKBOX | WS_TABSTOP, id);
+        else if (o.List()) {
+            o.hLabel = Label(o.label); o.h = MakeCtl(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, id);
+            FillWeather(o.h);
+        }
         else { o.hLabel = Label(o.label); o.h = Edit(id, ES_CENTER); o.hUnit = Label(o.unit); SendMessageW(o.h, EM_SETLIMITTEXT, 7, 0); }
         std::wstring saved = IniStr(o.key);
         ShowOption(o, saved.empty() ? kOff[o.id] : std::min(std::max(_wtof(saved.c_str()), o.check ? 0 : o.min), o.check ? 1 : o.max));
@@ -2633,6 +2710,7 @@ static void ApplyUiLanguage(bool force) {
     SendMessageW(hLang, CB_RESETCONTENT, 0, 0);
     for (const wchar_t* t : {L"As in game", L"German", L"English"}) SendMessageW(hLang, CB_ADDSTRING, 0, (LPARAM)T(t));
     SendMessageW(hLang, CB_SETCURSEL, sel < 0 ? 0 : sel, 0);
+    for (auto& o : g_options) if (o.List()) FillWeather(o.h);
     ShowItemsOf();
     RedrawWindow(g_content, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
 }
@@ -2801,7 +2879,7 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         int code = HIWORD(wp);
         for (auto& o : g_options) {
             if (LOWORD(wp) != ID_OPTION + o.id) continue;
-            if (code != (o.check ? BN_CLICKED : EN_CHANGE) && code != EN_KILLFOCUS) return 0;
+            if (code != (o.check ? BN_CLICKED : o.List() ? CBN_SELCHANGE : EN_CHANGE) && code != EN_KILLFOCUS) return 0;
             ReadOptions();
             if (code == EN_KILLFOCUS && !o.check) ShowOption(o, g_extras.v[o.id]);
             IniSet(o.key, NumberText(g_extras.v[o.id]));   // at once, the game can end at any time
