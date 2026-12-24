@@ -1798,6 +1798,35 @@ static void MT_ExtrasOff() {
     g_player.Clear();
 }
 
+// Moves the clock to the day, the dusk or the night: shortly after its beginning or to its middle. As in the game itself, time only goes forward.
+enum { TIME_DAY, TIME_DUSK, TIME_NIGHT };
+static std::wstring MT_SetTime(int to, bool middle) {
+    std::string err;
+    if (!InitApi(err)) return W(err);
+    std::vector<Il2CppObject*> clocks = HeldObjects(g_clock, "DayAndNightTimeMenager", 0);
+    if (clocks.empty()) return T(L"Player not found. Load a save first.");
+    Il2CppObject* c = clocks[0];
+    if (!BoolCall(c, "get_HasStateAuthority")) return T(L"Only the host can change the time of day.");
+    uint64_t* time = (uint64_t*)FieldPtr(c, "currentTime");
+    int32_t* stage = (int32_t*)FieldPtr(c, "_currentDayStage");          // 1 = day, 2 = night, 3 = dusk
+    int64_t *day = (int64_t*)FieldPtr(c, "dayTime"), *dusk = (int64_t*)FieldPtr(c, "eveningTime"), *night = (int64_t*)FieldPtr(c, "nightTime");
+    const int64_t hour = 36000000000LL, full = 24 * hour;
+    if (!time || !stage || !day || !dusk || !night || *day <= 0 || *dusk <= *day || *night <= *dusk || *night >= full) {
+        LogOnce("times of the day not found");
+        return T(L"The time of day cannot be changed right now.");
+    }
+    const uint64_t ticks = ~0ULL >> 2;
+    int64_t now = (int64_t)(*time & ticks), clock = now % full;
+    int64_t begin = to == TIME_DAY ? *day : to == TIME_DUSK ? *dusk : *night;
+    int64_t length = (to == TIME_DAY ? *dusk : to == TIME_DUSK ? *night : *day + full) - begin;
+    int64_t target = now - clock + begin + (middle ? length / 2 : std::min(hour, length / 4));
+    if (*stage == (to == TIME_DAY ? 1 : to == TIME_DUSK ? 3 : 2)) { if (to == TIME_NIGHT && clock < *day) target -= full; }   // the same day or night
+    else if (target <= now) target += full;
+    *time = (*time & ~ticks) | (uint64_t)target;
+    g_frozen = {};                                                       // a frozen clock stays at the new time
+    return T(L"The time of day was changed.");
+}
+
 // Spawning zombies, the same way as the quests of the game do it. Values of EnemyType in the game:
 struct ZombieType { int type; const wchar_t* key; const wchar_t* label; };
 static const ZombieType kZombies[] = {
@@ -1872,11 +1901,11 @@ static bool RunOnMain(std::function<void()> fn, UINT timeoutMs = 15000) {
 enum {
     ID_COLLS = 100, ID_ITEMS, ID_REFRESH, ID_AMOUNT, ID_SETAMOUNT, ID_DELETE,
     ID_SEARCH, ID_DEFS, ID_ADDAMOUNT, ID_ADD, ID_COLLSEARCH, ID_DIAG, ID_RELOAD, ID_FIND, ID_REPAIR, ID_REPAIRALL, ID_LANG, ID_MACHINE, ID_KILLALL, ID_TELEPORT,
-    ID_RESET, ID_SPAWN, ID_SPAWNCOUNT, ID_ZOMBIE, ID_SECTION = ID_ZOMBIE + 20, ID_OPTION = ID_SECTION + 10
+    ID_RESET, ID_MIDDLE, ID_DAY, ID_DUSK, ID_NIGHT, ID_SPAWN, ID_SPAWNCOUNT, ID_ZOMBIE, ID_SECTION = ID_ZOMBIE + 20, ID_OPTION = ID_SECTION + 10
 };
 static const UINT WM_TRAINER_STOP = WM_APP + 0x3B0, WM_CHECK_SELECTION = WM_APP + 0x3B1;
 static HWND g_wnd, g_content, g_bar, hColls, hCollSearch, hItems, hAmount, hSearch, hDefs, hAddAmount, hStatus, hLang, hSection[2];
-static HWND hTitle, hSub, hNames, hCollsTitle, hItemsTitle, hItemsOf, hDefsTitle, hAmountLabel, hAddLabel, hMachineHead, hMachineHint, hZombieHead, hZombieHint, hTeleport, hSpawnLabel, hSpawnCount, hZombie[ZOMBIES];
+static HWND hTitle, hSub, hNames, hCollsTitle, hItemsTitle, hItemsOf, hDefsTitle, hAmountLabel, hAddLabel, hMachineHead, hMachineHint, hZombieHead, hZombieHint, hTeleport, hSpawnLabel, hSpawnCount, hZombie[ZOMBIES], hTimeLabel, hMiddle;
 static bool g_findActive = false;     // inventory table restricted to the locations of an item
 static bool g_busy = false;           // a user action (or its message box) is in progress
 static bool g_programmatic = false;   // a table is being refilled by code, ignore selection events
@@ -2187,7 +2216,7 @@ static Option g_options[] = {
     {O_TAKE, SEC_PLAYER, L"DamageTaken", L"Damage taken", false, 0, 100, L"%"},
     {O_RELOAD, SEC_PLAYER, L"ReloadSpeed", L"Reload speed \u00D7", false, 1, 20, L""},
     {O_MACHINE, SEC_WORLD, L"ProtectMachine", L"Machine takes no damage", true},
-    {O_TIME, SEC_WORLD, L"FreezeTime", L"Freeze the time of day", true},
+    {O_TIME, SEC_WORLD, L"FreezeTime", L"Freeze time", true},
     {O_CALM, SEC_WORLD, L"NoNewZombies", L"No new zombies", true},
     {O_GEAR1, SEC_WORLD, L"MachineSpeed1", L"Gear 1 speed \u00D7", false, 0.1, 5, L""},
     {O_GEAR2, SEC_WORLD, L"MachineSpeed2", L"Gear 2 speed \u00D7", false, 0.1, 5, L""},
@@ -2316,7 +2345,7 @@ static int Arrange(int cw, int tableH, bool apply) {
             for (bool check : {true, false}) {
                 int n = std::max(1, std::min(k == SEC_WORLD ? 3 : 5, w / (check ? S(250) : lw + S(74)))), i = 0;
                 for (auto& o : g_options) {
-                    if (o.section != k || o.check != check || o.id == O_CALM) continue;
+                    if (o.section != k || o.check != check || o.id == O_CALM || o.id == O_TIME) continue;
                     int x = x0 + (i % n) * (w / n), yy = b + i / n * S(check ? 28 : 34); i++;
                     if (check) Put(o.h, x, yy, w / n - S(8), S(24));
                     else { Put(o.hLabel, x, yy + S(6), lw - S(2), S(20)); Put(o.h, x + lw, yy + S(2), S(50), S(24)); Put(o.hUnit, x + lw + S(54), yy + S(6), S(18), S(20)); }
@@ -2325,10 +2354,19 @@ static int Arrange(int cw, int tableH, bool apply) {
             }
             if (k == SEC_PLAYER) { Put(tele[1], x0, b + S(2), S(240), S(36)); Put(tele[0], x0 + S(254), b + S(11), w - S(254), S(20)); b += S(44); }
             b = std::max(b, spawnEnd); c.lineEnd = b - S(4);
+            if (k == SEC_WORLD) {
+                b += S(8);
+                Put(hTimeLabel, x0, b + S(8), S(84), S(20));
+                int x = x0 + S(86);
+                for (int id : {(int)ID_DAY, (int)ID_DUSK, (int)ID_NIGHT}) { Put(id, x, b, S(86), S(34)); x += S(92); }
+                Put(hMiddle, x + S(8), b + S(5), S(112), S(24));
+                for (auto& o : g_options) if (o.id == O_TIME) Put(o.h, x + S(122), b + S(5), S(126), S(24));
+                b += S(42);
+            }
             c.r.bottom = b + S(8);
         } else {
             for (HWND h : parts[k]) if (h) Hide(h);
-            if (k == SEC_WORLD) { for (HWND h : hZombie) Hide(h); for (HWND h : {hSpawnLabel, hSpawnCount, GetDlgItem(g_content, ID_SPAWN)}) Hide(h); }
+            if (k == SEC_WORLD) { for (HWND h : hZombie) Hide(h); for (HWND h : {hSpawnLabel, hSpawnCount, hTimeLabel, hMiddle}) Hide(h); for (int id : {(int)ID_SPAWN, (int)ID_DAY, (int)ID_DUSK, (int)ID_NIGHT}) Hide(GetDlgItem(g_content, id)); }
             for (auto& o : g_options) if (o.section == k) for (HWND h : {o.h, o.hLabel, o.hUnit}) if (h) Hide(h);
             if (k == SEC_PLAYER) for (HWND h : tele) Hide(h);
         }
@@ -2370,14 +2408,14 @@ static void Layout() {
     for (int pass = 0; pass < 2; pass++) {                    // the scroll bar takes width, so measure again once it shows
         RECT cr; GetClientRect(g_content, &cr);
         int fixed = Arrange(cr.right, 0, false);
-        tableH = std::max(S(260), (int)cr.bottom - fixed); g_contentH = fixed + tableH;
+        tableH = std::max(S(230), (int)cr.bottom - fixed); g_contentH = fixed + tableH;
         g_scroll = std::max(0, std::min(g_scroll, g_contentH - (int)cr.bottom));
         SCROLLINFO si{}; si.cbSize = sizeof(si); si.fMask = SIF_RANGE | SIF_PAGE | SIF_POS; si.nMax = g_contentH - 1; si.nPage = (UINT)std::max(1L, cr.bottom); si.nPos = g_scroll;
         SetScrollInfo(g_content, SB_VERT, &si, TRUE);
     }
     RECT cr; GetClientRect(g_content, &cr);
     for (Table* t : {&g_tColls, &g_tItems, &g_tDefs}) ReadColumns(*t);
-    g_dwp = BeginDeferWindowPos(120);
+    g_dwp = BeginDeferWindowPos(140);
     Arrange(cr.right, tableH, true);
     if (g_dwp) EndDeferWindowPos(g_dwp);
     g_dwp = nullptr;
@@ -2564,6 +2602,8 @@ static void CreateControls() {
     hSpawnLabel = Label(L"Number:"); hSpawnCount = Edit(ID_SPAWNCOUNT, ES_NUMBER | ES_CENTER); SendMessageW(hSpawnCount, EM_SETLIMITTEXT, 3, 0);
     SetWindowTextW(hSpawnCount, std::to_wstring(std::min(std::max(IniInt(L"SpawnCount", SPAWN_DEFAULT), 1), MAX_SPAWN)).c_str());
     Button(L"Spawn zombies", ID_SPAWN);
+    hTimeLabel = Label(L"Time of day:"); Button(L"Day", ID_DAY); Button(L"Dusk", ID_DUSK); Button(L"Night", ID_NIGHT);
+    hMiddle = MakeCtl(L"BUTTON", L"To the middle", BS_AUTOCHECKBOX | WS_TABSTOP, ID_MIDDLE); SendMessageW(hMiddle, BM_SETCHECK, IniInt(L"TimeMiddle", 0) ? BST_CHECKED : BST_UNCHECKED, 0);
     Button(L"Teleport to the machine", ID_TELEPORT);
     hTeleport = Label(L"Works like \u201CUnstuck\u201D in the menu of the game, after 5 seconds.", nullptr, true);
     for (auto& o : g_options) {
@@ -2687,6 +2727,7 @@ static void ResetOptions() {
     ReadOptions();                    // UpdateExtras() then restores the values of the game
     for (int i = 0; i < ZOMBIES; i++) { SendMessageW(hZombie[i], BM_SETCHECK, BST_CHECKED, 0); IniSet(std::wstring(L"Spawn") + kZombies[i].key, 1); }
     SetWindowTextW(hSpawnCount, std::to_wstring(SPAWN_DEFAULT).c_str()); IniSet(L"SpawnCount", SPAWN_DEFAULT);
+    SendMessageW(hMiddle, BM_SETCHECK, BST_UNCHECKED, 0); IniSet(L"TimeMiddle", 0);
     for (HWND s : hSection) InvalidateRect(s, nullptr, FALSE);
     SetStatus(T(L"All options are back to their default values."));
 }
@@ -2788,6 +2829,13 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case ID_LANG: if (code == CBN_SELCHANGE) ChooseNames(); break;
         case ID_RESET: ResetOptions(); break;
         case ID_SPAWN: SpawnZombies(); break;
+        case ID_MIDDLE: if (code == BN_CLICKED) IniSet(L"TimeMiddle", SendMessageW(hMiddle, BM_GETCHECK, 0, 0) == BST_CHECKED); break;
+        case ID_DAY: case ID_DUSK: case ID_NIGHT: {
+            int to = LOWORD(wp) - ID_DAY; bool middle = SendMessageW(hMiddle, BM_GETCHECK, 0, 0) == BST_CHECKED; std::wstring res;
+            if (!RunOnMain([&] { res = MT_SetTime(to, middle); }, 5000)) res = T(L"Game not responding.");
+            SetStatus(res);
+            break;
+        }
         case ID_SPAWNCOUNT: {
             bool ok; int n = ReadInt(hSpawnCount, ok);
             if (code == EN_CHANGE && ok && n >= 1 && n <= MAX_SPAWN) IniSet(L"SpawnCount", n);
@@ -2887,7 +2935,7 @@ static DWORD WINAPI UiThread(LPVOID ready) {
     WNDCLASSW pc{};
     pc.lpfnWndProc = PanelProc; pc.hInstance = g_self; pc.lpszClassName = L"SMTrainerPanel"; pc.hCursor = wc.hCursor;
     RegisterClassW(&pc);
-    int w = S(1360), ht = S(1030);
+    int w = S(1360), ht = S(1050);
     w = std::max(IniInt(L"WindowW", w), S(840)); ht = std::max(IniInt(L"WindowH", ht), S(480));
     if (!IniStr(L"WindowX").empty()) {                        // last position, unless that screen is gone
         int x = IniInt(L"WindowX", 80), y = IniInt(L"WindowY", 80); RECT bar{x, y, x + w, y + 40};
