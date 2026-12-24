@@ -1380,6 +1380,7 @@ enum {
     O_DEAL, O_TAKE,
     O_RELOAD,
     O_MACHINE,
+    O_GEAR1, O_GEAR2, O_GEAR3,
     O_FUEL, O_HEAT,
     OPTIONS
 };
@@ -1394,6 +1395,7 @@ static const double kOff[OPTIONS] = {
     1, 100,
     1,
     0,
+    1, 1, 1,
     100, 1,
 };
 struct Extras { double v[OPTIONS]; bool On(int o) const { return v[o] != kOff[o]; } };
@@ -1684,6 +1686,27 @@ static void UpdateHeaters(double times) {
         SetField<float>(h, "range", (Original<float>(h, "range") + 3) * times - 3);   // the game adds 3 m itself
 }
 
+// Speed of the machine, separately for its three gears. Only the host moves it.
+static Held g_drive;
+static void UpdateGears(const Extras& x) {
+    for (Il2CppObject* e : HeldObjects(g_drive, "EngineSystem", 2000)) {
+        if (!BoolCall(e, "get_HasStateAuthority")) continue;
+        std::vector<Il2CppObject*> levels = ListItems(FieldObj(FieldObj(e, "upgrade"), "upgrade"));
+        if (levels.empty()) { LogOnce("gears of the machine not found"); continue; }
+        for (int i = 0; i < 3 && i < (int)levels.size(); i++)
+            SetField<float>(levels[i], "vehicleSpeed", Original<float>(levels[i], "vehicleSpeed") * x.v[O_GEAR1 + i]);
+
+        // The game uses the value when the gear is changed, so a gear already in use needs the new speed now
+        int32_t* state = (int32_t*)FieldPtr(e, "_speed");          // 1 = stopped, 2 to 4 = gears
+        int gear = state ? *state - 2 : -1;
+        if (gear < 0 || gear >= (int)levels.size()) continue;
+        float *want = (float*)FieldPtr(levels[gear], "vehicleSpeed"), *now = (float*)FieldPtr(FieldObj(e, "spline"), "_followSpeed");
+        const MethodInfo* set = FindMethod(il2cpp_object_get_class(e), "SetSpeed", 1);
+        if (!want || !now || !set) { LogOnce("speed of the machine not found"); continue; }
+        if (*now != *want) Call(set, e, {want});
+    }
+}
+
 static void MT_Extras(const Extras& x) {
     std::string err;
     if (!InitApi(err)) return;
@@ -1700,7 +1723,7 @@ static void MT_Extras(const Extras& x) {
     if (slow && (x.On(O_MACHINE) || !g_protected.empty())) UpdateMachine(x.On(O_MACHINE));
     if (x.On(O_FUEL)) UpdateFuel(x.v[O_FUEL] / 100); else g_energy.clear();
     if (slow && (x.On(O_HEAT) || g_heaters.at)) UpdateHeaters(x.v[O_HEAT]);
-    (void)slow;
+    if (slow && (x.On(O_GEAR1) || x.On(O_GEAR2) || x.On(O_GEAR3) || g_drive.at)) UpdateGears(x);
 }
 
 // Puts everything back to the values of the game.
@@ -1715,7 +1738,8 @@ static void MT_ExtrasOff() {
     if (!g_modifiers.empty()) UpdateModifiers(x);
     if (!g_protected.empty()) UpdateMachine(false);
     if (g_heaters.at) UpdateHeaters(1);
-    g_energy.clear(); g_engine.Clear(); g_burners.Clear(); g_heaters.Clear();
+    if (g_drive.at) UpdateGears(x);
+    g_energy.clear(); g_engine.Clear(); g_burners.Clear(); g_heaters.Clear(); g_drive.Clear();
     g_tweaks.clear();
     g_player.Clear();
 }
@@ -2109,6 +2133,9 @@ static Option g_options[] = {
     {O_TAKE, SEC_PLAYER, L"DamageTaken", L"Damage taken", false, 0, 100, L"%"},
     {O_RELOAD, SEC_PLAYER, L"ReloadSpeed", L"Reload speed \u00D7", false, 1, 20, L""},
     {O_MACHINE, SEC_WORLD, L"ProtectMachine", L"Machine takes no damage", true},
+    {O_GEAR1, SEC_WORLD, L"MachineSpeed1", L"Gear 1 speed \u00D7", false, 0.1, 5, L""},
+    {O_GEAR2, SEC_WORLD, L"MachineSpeed2", L"Gear 2 speed \u00D7", false, 0.1, 5, L""},
+    {O_GEAR3, SEC_WORLD, L"MachineSpeed3", L"Gear 3 speed \u00D7", false, 0.1, 5, L""},
     {O_FUEL, SEC_WORLD, L"FuelConsumption", L"Fuel consumption", false, 0, 100, L"%"},
     {O_HEAT, SEC_WORLD, L"HeaterRadius", L"Heater radius \u00D7", false, 1, 50, L""},
 };
@@ -2227,13 +2254,14 @@ static int Arrange(int cw, int tableH, bool apply) {
                 w = half - 2 * P;
             }
             // Check boxes first, then the numbers, each in as many columns as fit
+            const int lw = k == SEC_WORLD ? S(114) : S(132);     // three numbers have to fit into the left half
             for (bool check : {true, false}) {
-                int n = std::max(1, std::min(k == SEC_WORLD ? 2 : 5, w / S(check ? 250 : 206))), i = 0;
+                int n = std::max(1, std::min(k == SEC_WORLD ? 3 : 5, w / (check ? S(250) : lw + S(74)))), i = 0;
                 for (auto& o : g_options) {
                     if (o.section != k || o.check != check) continue;
                     int x = x0 + (i % n) * (w / n), yy = b + i / n * S(check ? 28 : 34); i++;
                     if (check) Put(o.h, x, yy, w / n - S(8), S(24));
-                    else { Put(o.hLabel, x, yy + S(6), S(130), S(20)); Put(o.h, x + S(132), yy + S(2), S(50), S(24)); Put(o.hUnit, x + S(186), yy + S(6), S(18), S(20)); }
+                    else { Put(o.hLabel, x, yy + S(6), lw - S(2), S(20)); Put(o.h, x + lw, yy + S(2), S(50), S(24)); Put(o.hUnit, x + lw + S(54), yy + S(6), S(18), S(20)); }
                 }
                 if (i) b += (i + n - 1) / n * S(check ? 28 : 34) + S(6);
             }
@@ -2291,7 +2319,7 @@ static void Layout() {
     }
     RECT cr; GetClientRect(g_content, &cr);
     for (Table* t : {&g_tColls, &g_tItems, &g_tDefs}) ReadColumns(*t);
-    g_dwp = BeginDeferWindowPos(100);
+    g_dwp = BeginDeferWindowPos(120);
     Arrange(cr.right, tableH, true);
     if (g_dwp) EndDeferWindowPos(g_dwp);
     g_dwp = nullptr;
