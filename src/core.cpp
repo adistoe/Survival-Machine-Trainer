@@ -1884,6 +1884,17 @@ static std::wstring MT_SetTime(int to, bool middle) {
     return T(L"The time of day was changed.");
 }
 
+// Whether the player has joined the game of someone else. Without a loaded save nobody counts as a client.
+static bool MT_IsClient() {
+    std::string err;
+    if (!InitApi(err)) return false;
+    Il2CppClass *players = FindClass("", "SavePlayerData"), *clocks = FindClass("", "DayAndNightTimeMenager");
+    if (!players || !clocks) return false;
+    std::vector<Il2CppObject*> all = FindSceneObjects(players), clock = FindSceneObjects(clocks);
+    if (clock.empty() || std::none_of(all.begin(), all.end(), [](Il2CppObject* p) { return BoolCall(p, "get_HasInputAuthority"); })) return false;
+    return !BoolCall(clock[0], "get_HasStateAuthority");
+}
+
 // Spawning zombies, the same way as the quests of the game do it. Values of EnemyType in the game:
 struct ZombieType { int type; const wchar_t* key; const wchar_t* label; };
 static const ZombieType kZombies[] = {
@@ -1962,7 +1973,7 @@ enum {
 };
 static const UINT WM_TRAINER_STOP = WM_APP + 0x3B0, WM_CHECK_SELECTION = WM_APP + 0x3B1;
 static HWND g_wnd, g_content, g_bar, hColls, hCollSearch, hItems, hAmount, hSearch, hDefs, hAddAmount, hStatus, hLang, hSection[2];
-static HWND hTitle, hSub, hNames, hCollsTitle, hItemsTitle, hItemsOf, hDefsTitle, hAmountLabel, hAddLabel, hMachineHead, hMachineHint, hZombieHead, hZombieHint, hTeleport, hSpawnLabel, hSpawnCount, hZombie[ZOMBIES], hTimeLabel, hMiddle;
+static HWND hTitle, hSub, hNames, hCollsTitle, hItemsTitle, hItemsOf, hDefsTitle, hAmountLabel, hAddLabel, hMachineHead, hMachineHint, hZombieHead, hZombieHint, hTeleport, hSpawnLabel, hSpawnCount, hZombie[ZOMBIES], hTimeLabel, hMiddle, hNotice;
 static bool g_findActive = false;     // inventory table restricted to the locations of an item
 static bool g_busy = false;           // a user action (or its message box) is in progress
 static bool g_programmatic = false;   // a table is being refilled by code, ignore selection events
@@ -1973,13 +1984,13 @@ static int S(int v) { return MulDiv(v, g_dpi, 96); }
 static const COLORREF C_BG = RGB(243, 244, 246), C_CARD = RGB(255, 255, 255), C_LINE = RGB(223, 226, 231), C_TEXT = RGB(31, 35, 40),
                       C_MUTED = RGB(98, 106, 116), C_ACCENT = RGB(0, 103, 192), C_ACCENT_DOWN = RGB(0, 78, 148), C_DOWN = RGB(217, 230, 244),
                       C_ACCENT_HOT = RGB(26, 124, 212), C_HOT = RGB(236, 243, 251),
-                      C_ROW = RGB(248, 249, 251);
-static HBRUSH g_bgBrush, g_cardBrush;
+                      C_ROW = RGB(248, 249, 251), C_DISABLED = RGB(160, 166, 174), C_NOTICE = RGB(255, 244, 206);
+static HBRUSH g_bgBrush, g_cardBrush, g_noticeBrush;
 static HFONT g_font, g_fontBold, g_fontSec, g_fontTitle;
 static std::set<HWND> g_onBg, g_muted;    // controls on the window background / texts in grey
 static bool g_open[2] = {true, true};     // which sections below the tables are unfolded
 static int g_scroll, g_contentH;
-struct Card { RECT r; int head, line, lineEnd; };   // white area; head: height of its title row; line: x of a divider or 0, down to lineEnd
+struct Card { RECT r; int head, line, lineEnd; bool notice = false; };   // white area; head: height of its title row; line: x of a divider or 0, down to lineEnd
 static std::vector<Card> g_cards;
 static BOOL(WINAPI* pSetWindowSubclass)(HWND, SUBCLASSPROC, UINT_PTR, DWORD_PTR);
 static BOOL(WINAPI* pRemoveWindowSubclass)(HWND, SUBCLASSPROC, UINT_PTR);
@@ -1994,6 +2005,7 @@ static void IniSet(const std::wstring& key, const std::wstring& v) { WritePrivat
 static void IniSet(const std::wstring& key, int v) { IniSet(key, std::to_wstring(v)); }
 
 static void ApplyUiLanguage(bool force = false);
+static void UpdateClient();
 static void SetStatus(const std::wstring& s) { SetWindowTextW(hStatus, s.c_str()); }
 static std::wstring Lower(std::wstring s) { for (auto& ch : s) ch = towlower(ch); return s; }
 static std::wstring SearchText(HWND edit) {
@@ -2196,6 +2208,7 @@ static void Refresh() {
     int lang = IniInt(L"Names", 0);
     if (lang > 0 && lang < 3 && !g_localeOverride && !g_defs.empty()) RunOnMain([&] { msg = MT_SetLanguage(lang); }, 60000);
     ApplyUiLanguage();
+    UpdateClient();
     FillColls(coll); FillDefs();
     ReloadStacks(true);
     SetStatus(msg);
@@ -2283,7 +2296,23 @@ static Option g_options[] = {
     {O_FUEL, SEC_WORLD, L"FuelConsumption", L"Fuel consumption", false, 0, 100, L"%"},
     {O_HEAT, SEC_WORLD, L"HeaterRadius", L"Heater radius \u00D7", false, 1, 50, L""},
 };
-static Extras g_extras;               // values in use
+static Extras g_extras;               // chosen values
+static bool g_client;                 // the player is not the host
+static bool HostOnly(int id) {
+    switch (id) {
+    case O_GOD: case O_INVISIBLE: case O_TAKE: case O_MACHINE: case O_GEAR1: case O_GEAR2: case O_GEAR3:
+    case O_TIME: case O_CALM: case O_FUEL: case O_HEAT: return true;
+    }
+    return false;
+}
+// Values in use: what only the host can change stays off for others, but keeps its setting.
+static Extras ActiveExtras() {
+    Extras x = g_extras;
+    if (!g_client) return x;
+    for (int i = 0; i < OPTIONS; i++) if (HostOnly(i)) x.v[i] = kOff[i];
+    if (x.v[O_WEATHER] == WEATHER_BLIZZARD) x.v[O_WEATHER] = WEATHER_GAME;
+    return x;
+}
 static bool g_extrasRun;              // an option is or was active, so the game needs an update
 static bool g_filling;                // a field is being set by code
 
@@ -2310,8 +2339,8 @@ static void ReadOptions() {
 }
 static void UpdateExtras() {
     if (!g_extrasRun) return;
-    bool any = false; for (int i = 0; i < OPTIONS; i++) any = any || g_extras.On(i);
-    Extras x = g_extras;
+    Extras x = ActiveExtras();
+    bool any = false; for (int i = 0; i < OPTIONS; i++) any = any || x.On(i);
     if (any) RunOnMain([&] { MT_Extras(x); }, 1000);
     else if (RunOnMain([] { MT_ExtrasOff(); }, 1000)) g_extrasRun = false;
 }
@@ -2339,6 +2368,11 @@ static int Arrange(int cw, int tableH, bool apply) {
     int tw = bx - M - S(12);
     Put(hTitle, M + S(2), y + S(12), tw, S(32)); Put(hSub, M + S(3), y + S(44), tw, S(18));
     y += S(74);
+    if (g_client) {
+        cards.push_back({{M, y, cw - M, y + S(40)}, S(40), 0, 0, true});
+        Put(hNotice, M + P, y + S(11), cw - 2 * M - 2 * P, S(20));
+        y += S(40) + G;
+    } else Hide(hNotice);
     // Tables: three cards side by side, or the third one below the others in a narrow window
     const bool wide = cw >= S(1080);
     const int iw = cw - 2 * M, w0 = wide ? (iw - 2 * G) * 36 / 100 : (iw - G) / 2, w2 = wide ? iw - 2 * G - 2 * w0 : iw, x1 = M + w0 + G;
@@ -2499,6 +2533,7 @@ static void PaintPanel(HWND h, HDC dc) {
     else {
         HGDIOBJ ob = SelectObject(dc, g_cardBrush);
         for (auto& c : g_cards) {
+            SelectObject(dc, c.notice ? g_noticeBrush : g_cardBrush);
             RoundRect(dc, c.r.left, c.r.top, c.r.right, c.r.bottom, S(14), S(14));
             if (c.r.bottom - c.r.top <= c.head + 2) continue;
             MoveToEx(dc, c.r.left + 1, c.r.top + c.head, nullptr); LineTo(dc, c.r.right - 1, c.r.top + c.head);
@@ -2517,7 +2552,9 @@ static LRESULT CALLBACK PanelProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     switch (m) {
     case WM_COMMAND: case WM_NOTIFY: case WM_DRAWITEM: return SendMessageW(g_wnd, m, wp, lp);
     case WM_CTLCOLORSTATIC: case WM_CTLCOLORBTN: {
-        HWND c = (HWND)lp; bool bg = g_onBg.count(c) > 0;
+        HWND c = (HWND)lp;
+        if (c == hNotice) { SetBkColor((HDC)wp, C_NOTICE); SetTextColor((HDC)wp, C_TEXT); return (LRESULT)g_noticeBrush; }
+        bool bg = g_onBg.count(c) > 0;
         SetBkColor((HDC)wp, bg ? C_BG : C_CARD); SetTextColor((HDC)wp, g_muted.count(c) ? C_MUTED : C_TEXT);
         return (LRESULT)(bg ? g_bgBrush : g_cardBrush);
     }
@@ -2557,14 +2594,17 @@ static LRESULT CALLBACK ButtonProc(HWND h, UINT m, WPARAM wp, LPARAM lp, UINT_PT
 }
 
 static std::wstring SectionSummary(int k) {
-    int n = 0; for (auto& o : g_options) n += o.section == k && g_extras.On(o.id);
-    return n ? std::to_wstring(n) + T(L" active") : L"";
+    const Extras x = ActiveExtras();
+    int n = 0; for (auto& o : g_options) n += o.section == k && x.On(o.id);
+    std::wstring s = g_client ? T(L"Greyed out: only for the host") : L"";
+    if (n) s += (s.empty() ? L"" : L" \u00B7 ") + std::to_wstring(n) + T(L" active");
+    return s;
 }
 // Rounded buttons: blue for the main actions, white for the rest; the title of the section has an arrow.
 static void DrawButton(DRAWITEMSTRUCT* d) {
     int id = (int)d->CtlID; HDC dc = d->hDC; RECT r = d->rcItem;
     bool down = d->itemState & ODS_SELECTED;
-    bool hot = g_hot == d->hwndItem;
+    bool hot = g_hot == d->hwndItem, off = d->itemState & ODS_DISABLED;
     wchar_t text[128] = L""; GetWindowTextW(d->hwndItem, text, 128);
     FillRect(dc, &r, g_onBg.count(d->hwndItem) ? g_bgBrush : g_cardBrush); SetBkMode(dc, TRANSPARENT);
     if (id >= ID_SECTION && id < ID_SECTION + SECTIONS) {
@@ -2584,13 +2624,13 @@ static void DrawButton(DRAWITEMSTRUCT* d) {
         t.right -= S(20); SelectObject(dc, g_font); SetTextColor(dc, C_MUTED);
         DrawTextW(dc, SectionSummary(k).c_str(), -1, &t, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     } else {
-        bool on = id == ID_SETAMOUNT || id == ID_ADD || id == ID_TELEPORT || id == ID_SPAWN || id == ID_MACHINE || id == ID_KILLALL;
-        COLORREF fill = on ? (down ? C_ACCENT_DOWN : hot ? C_ACCENT_HOT : C_ACCENT) : (down ? C_DOWN : hot ? C_HOT : C_CARD);
-        HPEN pen = CreatePen(PS_SOLID, 1, on ? fill : hot ? RGB(140, 170, 205) : RGB(200, 205, 212)); HBRUSH br = CreateSolidBrush(fill);
+        bool on = !off && (id == ID_SETAMOUNT || id == ID_ADD || id == ID_TELEPORT || id == ID_SPAWN || id == ID_MACHINE || id == ID_KILLALL);
+        COLORREF fill = off ? C_BG : on ? (down ? C_ACCENT_DOWN : hot ? C_ACCENT_HOT : C_ACCENT) : (down ? C_DOWN : hot ? C_HOT : C_CARD);
+        HPEN pen = CreatePen(PS_SOLID, 1, off ? C_LINE : on ? fill : hot ? RGB(140, 170, 205) : RGB(200, 205, 212)); HBRUSH br = CreateSolidBrush(fill);
         HGDIOBJ op = SelectObject(dc, pen), ob = SelectObject(dc, br);
         RoundRect(dc, r.left, r.top, r.right, r.bottom, S(12), S(12));
         SelectObject(dc, op); SelectObject(dc, ob); DeleteObject(pen); DeleteObject(br);
-        SelectObject(dc, on ? g_fontBold : g_font); SetTextColor(dc, on ? RGB(255, 255, 255) : C_TEXT);
+        SelectObject(dc, on ? g_fontBold : g_font); SetTextColor(dc, off ? C_DISABLED : on ? RGB(255, 255, 255) : C_TEXT);
         RECT t = r; InflateRect(&t, -S(6), 0);
         DrawTextW(dc, text, -1, &t, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
     }
@@ -2636,7 +2676,7 @@ static HWND MakeTable(Table& t, int id) {
 static void FillWeather(HWND h) {
     int sel = (int)SendMessageW(h, CB_GETCURSEL, 0, 0);
     SendMessageW(h, CB_RESETCONTENT, 0, 0);
-    for (const wchar_t* t : {L"As in game", L"Always clear", L"Always rain", L"Always blizzard"}) SendMessageW(h, CB_ADDSTRING, 0, (LPARAM)T(t));
+    for (const wchar_t* t : {L"As in game", L"Always clear", L"Always rain", g_client ? L"Always blizzard (host only)" : L"Always blizzard"}) SendMessageW(h, CB_ADDSTRING, 0, (LPARAM)T(t));
     SendMessageW(h, CB_SETCURSEL, std::max(sel, 0), 0);
 }
 static void CreateControls() {
@@ -2645,6 +2685,8 @@ static void CreateControls() {
     hNames = MakeCtl(L"STATIC", L"Language:", SS_RIGHT);
     hLang = MakeCtl(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, ID_LANG);
     for (HWND h : {hTitle, hSub, hNames, Button(L"Refresh", ID_REFRESH), Button(L"Diagnostics", ID_DIAG), Button(L"Reload", ID_RELOAD)}) g_onBg.insert(h);
+
+    hNotice = Label(L"You are not the host of this game. The greyed out options only work for the host.");
 
     hCollsTitle = Label(L"Inventories and storage", g_fontSec);
     hCollSearch = Edit(ID_COLLSEARCH, 0);
@@ -2713,6 +2755,28 @@ static void ApplyUiLanguage(bool force) {
     for (auto& o : g_options) if (o.List()) FillWeather(o.h);
     ShowItemsOf();
     RedrawWindow(g_content, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+}
+
+// Greys out what only the host can do.
+static void SetClient(bool client) {
+    if (client == g_client) return;
+    g_client = client;
+    std::vector<HWND> all{hTimeLabel, hMiddle, hSpawnLabel, hSpawnCount};
+    for (int id : {(int)ID_SPAWN, (int)ID_DAY, (int)ID_DUSK, (int)ID_NIGHT}) all.push_back(GetDlgItem(g_content, id));
+    all.insert(all.end(), hZombie, hZombie + ZOMBIES);
+    for (auto& o : g_options) {
+        if (HostOnly(o.id)) for (HWND h : {o.h, o.hLabel, o.hUnit}) if (h) all.push_back(h);
+        if (o.List()) FillWeather(o.h);
+    }
+    if (client && std::find(all.begin(), all.end(), GetFocus()) != all.end()) SetFocus(g_wnd);   // a disabled field would keep the keyboard
+    for (HWND h : all) EnableWindow(h, !client);
+    ReadOptions();                    // options that were off start again
+    Layout();                         // shows or hides the notice
+    for (HWND s : hSection) InvalidateRect(s, nullptr, FALSE);
+}
+static void UpdateClient() {
+    bool client = false;
+    if (RunOnMain([&] { client = MT_IsClient(); }, 1000)) SetClient(client);
 }
 
 static void SaveWindow() {
@@ -2845,7 +2909,7 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_DRAWITEM: DrawButton((DRAWITEMSTRUCT*)lp); return TRUE;
     case WM_TIMER:
         if (wp == START_TIMER) { KillTimer(h, START_TIMER); BusyGuard busy; Refresh(); }
-        if (wp == AUTO_TIMER) AutoRefresh();
+        if (wp == AUTO_TIMER) { if (!g_busy) { BusyGuard busy; UpdateClient(); } AutoRefresh(); }
         if (wp == EXTRAS_TIMER) { UpdateExtras(); SpawnStep(); }
         return 0;
     case WM_CHECK_SELECTION:          // a click below the last row removes the selection
@@ -2880,6 +2944,11 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         for (auto& o : g_options) {
             if (LOWORD(wp) != ID_OPTION + o.id) continue;
             if (code != (o.check ? BN_CLICKED : o.List() ? CBN_SELCHANGE : EN_CHANGE) && code != EN_KILLFOCUS) return 0;
+            if (g_client && o.id == O_WEATHER && OptionValue(o) == WEATHER_BLIZZARD) {
+                ShowOption(o, g_extras.v[o.id]);
+                SetStatus(T(L"Only the host can start a blizzard."));
+                return 0;
+            }
             ReadOptions();
             if (code == EN_KILLFOCUS && !o.check) ShowOption(o, g_extras.v[o.id]);
             IniSet(o.key, NumberText(g_extras.v[o.id]));   // at once, the game can end at any time
@@ -3004,7 +3073,7 @@ static DWORD WINAPI UiThread(LPVOID ready) {
     lf.lfWeight = FW_SEMIBOLD; g_fontBold = CreateFontIndirectW(&lf);
     lf.lfHeight = lf.lfHeight * 5 / 4; g_fontSec = CreateFontIndirectW(&lf);
     lf.lfHeight = ncm.lfMessageFont.lfHeight * 2; g_fontTitle = CreateFontIndirectW(&lf);
-    g_bgBrush = CreateSolidBrush(C_BG); g_cardBrush = CreateSolidBrush(C_CARD);
+    g_bgBrush = CreateSolidBrush(C_BG); g_cardBrush = CreateSolidBrush(C_CARD); g_noticeBrush = CreateSolidBrush(C_NOTICE);
 
     WNDCLASSW wc{};
     wc.lpfnWndProc = TrainerProc; wc.hInstance = g_self; wc.lpszClassName = L"SMTrainerWnd";
@@ -3036,7 +3105,7 @@ static DWORD WINAPI UiThread(LPVOID ready) {
         if (!IsDialogMessageW(wnd, &m)) { TranslateMessage(&m); DispatchMessageW(&m); }
     }
     UnregisterClassW(L"SMTrainerWnd", g_self); UnregisterClassW(L"SMTrainerPanel", g_self);
-    for (HGDIOBJ o : {(HGDIOBJ)g_font, (HGDIOBJ)g_fontBold, (HGDIOBJ)g_fontSec, (HGDIOBJ)g_fontTitle, (HGDIOBJ)g_bgBrush, (HGDIOBJ)g_cardBrush}) DeleteObject(o);
+    for (HGDIOBJ o : {(HGDIOBJ)g_font, (HGDIOBJ)g_fontBold, (HGDIOBJ)g_fontSec, (HGDIOBJ)g_fontTitle, (HGDIOBJ)g_bgBrush, (HGDIOBJ)g_cardBrush, (HGDIOBJ)g_noticeBrush}) DeleteObject(o);
     if (actx != INVALID_HANDLE_VALUE) { DeactivateActCtx(0, cookie); ReleaseActCtx(actx); }
     return 0;
 }

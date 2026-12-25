@@ -45,6 +45,8 @@ static const UiString kUiStrings[] = {
     // options
     {L"Player and weapons", L"Spieler und Waffen"},
     {L" active", L" aktiv"},
+    {L"You are not the host of this game. The greyed out options only work for the host.", L"Du bist nicht der Host dieses Spiels. Die ausgegrauten Optionen funktionieren nur f\u00FCr den Host."},
+    {L"Greyed out: only for the host", L"Ausgegraut: nur f\u00FCr den Host"},
     {L"God mode", L"Gott-Modus"},
     {L"Invisible to enemies", L"Unsichtbar f\u00FCr Gegner"},
     {L"Jump height \u00D7", L"Sprungh\u00F6he \u00D7"},
@@ -73,6 +75,8 @@ static const UiString kUiStrings[] = {
     {L"Always clear", L"Immer klar"},
     {L"Always rain", L"Immer Regen"},
     {L"Always blizzard", L"Immer Schneesturm"},
+    {L"Always blizzard (host only)", L"Immer Schneesturm (nur Host)"},
+    {L"Only the host can start a blizzard.", L"Nur der Host kann einen Schneesturm starten."},
     {L"No new zombies", L"Keine neuen Zombies"},
     {L"Fuel consumption", L"Treibstoffverbrauch"},
     {L"Heater radius \u00D7", L"Heizradius \u00D7"},
