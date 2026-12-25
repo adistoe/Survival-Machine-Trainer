@@ -36,6 +36,7 @@ This is a fan project without any connection to the developer or publisher of th
 | Damage dealt, damage taken | Multiplies the damage of your weapons and reduces the damage you take |
 | Reload | Reloads firearms faster or instantly |
 | Teleport to the machine | Brings you back to the machine after 5 seconds |
+| Unlock all blueprints | Permanently unlocks every blueprint for all players, only as host |
 
 | World | |
 | --- | --- |
@@ -101,6 +102,8 @@ Your antivirus program may report the trainer, even if nothing is wrong with it 
 **Damage dealt** applies to weapons and tools. Effects like fire or poison keep their usual damage.
 
 **Kills count as headshots** applies to firearms, arrows and melee weapons, and to "Kill all zombies". Explosions, fire, poison and traps keep their usual type. While it is on, your weapons deal no random critical hits, because the game would count those kills as critical instead. The damage of a hit does not become higher.
+
+**Unlock all blueprints** stays in the save and cannot be undone, so make a copy of the save first. If a later quest asks for a new blueprint and does not finish, click the button again while the quest is active.
 
 **Core components do not wear out** keeps the current health. To restore what is already worn, use "Repair machine", or switch on "No damage from attacks" as well.
 

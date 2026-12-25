@@ -2141,6 +2141,78 @@ static std::wstring MT_Teleport() {
     return ok ? T(L"Teleporting to the machine in 5 seconds \u2026") : T(L"The teleport did not work (see SMTrainer.log).");
 }
 
+// Adds all recipes to the unlocked ones, which the host shares with all players and which are part of the save.
+// This is silent, a message per blueprint would flood the screen. Only quests waiting for a blueprint get the message of the game.
+static std::wstring MT_UnlockBlueprints() {
+    std::string err;
+    if (!InitApi(err)) return W(err);
+    Il2CppClass* k = FindClass("", "NetworkedResearchManager");
+    Il2CppClass* inv = FindClass("Opsive.UltimateInventorySystem.Core", "InventorySystemManager");
+    std::vector<Il2CppObject*> managers;
+    if (k) managers = FindSceneObjects(k);
+    const MethodInfo* get = inv ? FindMethod(inv, "GetAllCraftingrecipies", 0) : nullptr;
+    if (managers.empty() || !get) return T(L"No blueprints found. Load a save first.");
+    Il2CppObject* research = managers[0];
+    if (!BoolCall(research, "get_HasStateAuthority")) return T(L"Only the host can unlock blueprints.");
+
+    auto is = [&](const char* name, Il2CppObject* recipe, bool def) {
+        bool ok; Il2CppObject* r = CallByName(research, name, {recipe}, &ok);
+        return ok && r ? *(bool*)il2cpp_object_unbox(r) : def;
+    };
+    const int CAPACITY = 2000;                    // of the shared list
+    int used = UnboxInt(CallByName(CallByName(research, "GetSaveData"), "get_Count"), CAPACITY), added = 0;
+    std::vector<Il2CppObject*> recipes;
+    bool failed = false;
+    for (Il2CppObject* r : ListItems(Call(get, nullptr, {}))) {
+        if (!UnboxInt(CallByName(r, "get_ID")) || is("IsBasic", r, true)) continue;
+        recipes.push_back(r);
+        if (failed || is("IsRecipeUnlocked", r, true)) continue;
+        bool ok = false;
+        if (used + added < CAPACITY) CallByName(research, "UnlockDebug", {r}, &ok);
+        if (ok && is("IsRecipeUnlocked", r, false)) added++;
+        else failed = true;
+    }
+    if (recipes.empty()) return T(L"No blueprints found. Load a save first.");
+
+    // Quests that are already running only react to the message
+    std::set<Il2CppObject*> tell;
+    auto running = [](const char* name) {
+        std::vector<Il2CppObject*> out;
+        Il2CppClass* q = FindClass("", name);
+        const MethodInfo* m = q && A.resources ? FindMethod(A.resources, "FindObjectsOfTypeAll", 1, {"Type"}) : nullptr;
+        if (m) for (Il2CppObject* o : ListItems(Call(m, nullptr, {TypeObject(q)}))) {
+            int* state = (int*)FieldPtr(o, "_subtaskState");
+            if (state && (*state == 1 || *state == 2)) out.push_back(o);       // active or visible
+        }
+        return out;
+    };
+    auto known = [&](Il2CppObject* r) { return r && std::find(recipes.begin(), recipes.end(), r) != recipes.end() && is("IsRecipeUnlocked", r, false); };
+    for (Il2CppObject* q : running("SubTaskFindOrCreateUnlocker"))
+        if (Il2CppObject* r = FieldObj(q, "itemRecipe")) if (known(r)) tell.insert(r);
+    for (Il2CppObject* q : running("SubTaskFindData")) {
+        int* what = (int*)FieldPtr(q, "searchFor");
+        if (!what || *what < 2) continue;                                      // places
+        Il2CppObject *recipe = FieldObj(q, "craftingRecipe"), *category = FieldObj(q, "craftingCategory");
+        for (Il2CppObject* r : recipes) {
+            bool fits = *what == 2;                                            // any blueprint
+            if (*what == 3) fits = r == recipe;
+            if (*what == 4) {
+                Il2CppObject* c = CallByName(r, "get_Category");
+                fits = c && c == category;
+                if (c && !fits) for (Il2CppObject* p : ListItems(CallByName(c, "get_Parents"))) fits |= p == category;
+            }
+            if (fits && known(r)) { tell.insert(r); break; }
+        }
+    }
+    for (Il2CppObject* r : tell) {
+        int id = UnboxInt(CallByName(r, "get_ID")); bool randomized = false;
+        CallByName(research, "NotifyOfUnlockedRecipeRPC", {&id, &randomized});
+    }
+    Log("Blueprints: %d recipes, %d unlocked before, %d added, %d quests informed%s", (int)recipes.size(), used, added, (int)tell.size(), failed ? ", stopped" : "");
+    if (failed) return std::to_wstring(added) + T(L" blueprints unlocked, then the game refused (see SMTrainer.log).");
+    return added ? std::to_wstring(added) + T(L" blueprints unlocked for all players.") : T(L"All blueprints are already unlocked.");
+}
+
 // ---------------------------------------------------------------- Main-thread dispatch
 // The loader (SMTrainerLoader.dll) hooks the game window and runs our functions
 // on the game's main thread.
@@ -2155,12 +2227,12 @@ static bool RunOnMain(std::function<void()> fn, UINT timeoutMs = 15000) {
 // ---------------------------------------------------------------- UI
 enum {
     ID_COLLS = 100, ID_ITEMS, ID_REFRESH, ID_AMOUNT, ID_SETAMOUNT, ID_DELETE,
-    ID_SEARCH, ID_DEFS, ID_ADDAMOUNT, ID_ADD, ID_COLLSEARCH, ID_DIAG, ID_RELOAD, ID_FIND, ID_REPAIR, ID_REPAIRALL, ID_LANG, ID_MACHINE, ID_KILLALL, ID_TELEPORT,
+    ID_SEARCH, ID_DEFS, ID_ADDAMOUNT, ID_ADD, ID_COLLSEARCH, ID_DIAG, ID_RELOAD, ID_FIND, ID_REPAIR, ID_REPAIRALL, ID_LANG, ID_MACHINE, ID_KILLALL, ID_TELEPORT, ID_BLUEPRINTS,
     ID_RESET, ID_MIDDLE, ID_DAY, ID_DUSK, ID_NIGHT, ID_SPAWN, ID_SPAWNCOUNT, ID_ZOMBIE, ID_SECTION = ID_ZOMBIE + 20, ID_OPTION = ID_SECTION + 10
 };
 static const UINT WM_TRAINER_STOP = WM_APP + 0x3B0, WM_CHECK_SELECTION = WM_APP + 0x3B1;
 static HWND g_wnd, g_content, g_bar, hColls, hCollSearch, hItems, hAmount, hSearch, hDefs, hAddAmount, hStatus, hLang, hSection[2];
-static HWND hTitle, hSub, hNames, hCollsTitle, hItemsTitle, hItemsOf, hDefsTitle, hAmountLabel, hAddLabel, hMachineHead, hMachineHint, hZombieHead, hZombieHint, hTeleport, hSpawnLabel, hSpawnCount, hZombie[ZOMBIES], hTimeLabel, hMiddle, hNotice;
+static HWND hTitle, hSub, hNames, hCollsTitle, hItemsTitle, hItemsOf, hDefsTitle, hAmountLabel, hAddLabel, hMachineHead, hMachineHint, hZombieHead, hZombieHint, hTeleport, hBlueprints, hSpawnLabel, hSpawnCount, hZombie[ZOMBIES], hTimeLabel, hMiddle, hNotice;
 static bool g_findActive = false;     // inventory table restricted to the locations of an item
 static bool g_busy = false;           // a user action (or its message box) is in progress
 static bool g_programmatic = false;   // a table is being refilled by code, ignore selection events
@@ -2600,7 +2672,7 @@ static int Arrange(int cw, int tableH, bool apply) {
     HWND parts[SECTIONS][6] = {
         {},
         {hMachineHead, hMachineHint, GetDlgItem(g_content, ID_MACHINE), hZombieHead, hZombieHint, GetDlgItem(g_content, ID_KILLALL)}};
-    HWND tele[] = {hTeleport, GetDlgItem(g_content, ID_TELEPORT)};
+    HWND tele[] = {hTeleport, GetDlgItem(g_content, ID_TELEPORT), hBlueprints, GetDlgItem(g_content, ID_BLUEPRINTS)};
     for (int k = 0; k < SECTIONS; k++) {
         const int head = S(48), x0 = M + P;
         int w = iw - 2 * P;
@@ -2641,7 +2713,8 @@ static int Arrange(int cw, int tableH, bool apply) {
                 }
                 if (i) b += (i + n - 1) / n * S(check ? 28 : 34) + S(6);
             }
-            if (k == SEC_PLAYER) { Put(tele[1], x0, b + S(2), S(240), S(36)); Put(tele[0], x0 + S(254), b + S(11), w - S(254), S(20)); b += S(44); }
+            if (k == SEC_PLAYER)
+                for (int i : {0, 2}) { Put(tele[i + 1], x0, b + S(2), S(240), S(36)); Put(tele[i], x0 + S(254), b + S(11), w - S(254), S(20)); b += S(44); }
             b = std::max(b, spawnEnd); c.lineEnd = b - S(4);
             if (k == SEC_WORLD) {
                 const int half = iw / 2;
@@ -2817,7 +2890,7 @@ static void DrawButton(DRAWITEMSTRUCT* d) {
         t.right -= S(20); SelectObject(dc, g_font); SetTextColor(dc, C_MUTED);
         DrawTextW(dc, SectionSummary(k).c_str(), -1, &t, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     } else {
-        bool on = !off && (id == ID_SETAMOUNT || id == ID_ADD || id == ID_TELEPORT || id == ID_SPAWN || id == ID_MACHINE || id == ID_KILLALL);
+        bool on = !off && (id == ID_SETAMOUNT || id == ID_ADD || id == ID_TELEPORT || id == ID_BLUEPRINTS || id == ID_SPAWN || id == ID_MACHINE || id == ID_KILLALL);
         COLORREF fill = off ? C_BG : on ? (down ? C_ACCENT_DOWN : hot ? C_ACCENT_HOT : C_ACCENT) : (down ? C_DOWN : hot ? C_HOT : C_CARD);
         HPEN pen = CreatePen(PS_SOLID, 1, off ? C_LINE : on ? fill : hot ? RGB(140, 170, 205) : RGB(200, 205, 212)); HBRUSH br = CreateSolidBrush(fill);
         HGDIOBJ op = SelectObject(dc, pen), ob = SelectObject(dc, br);
@@ -2914,6 +2987,8 @@ static void CreateControls() {
     hMiddle = MakeCtl(L"BUTTON", L"To the middle", BS_AUTOCHECKBOX | WS_TABSTOP, ID_MIDDLE); SendMessageW(hMiddle, BM_SETCHECK, IniInt(L"TimeMiddle", 0) ? BST_CHECKED : BST_UNCHECKED, 0);
     Button(L"Teleport to the machine", ID_TELEPORT);
     hTeleport = Label(L"Works like \u201CUnstuck\u201D in the menu of the game, after 5 seconds.", nullptr, true);
+    Button(L"Unlock all blueprints", ID_BLUEPRINTS);
+    hBlueprints = Label(L"Permanently and for all players, only as host.", nullptr, true);
     for (auto& o : g_options) {
         int id = ID_OPTION + o.id;
         if (o.check) o.h = MakeCtl(L"BUTTON", o.label, BS_AUTOCHECKBOX | WS_TABSTOP, id);
@@ -2955,7 +3030,7 @@ static void SetClient(bool client, int potions = 0) {
     if (client == g_client && potions == g_potions) return;
     g_client = client; g_potions = potions;
     std::vector<HWND> all{hTimeLabel, hMiddle, hSpawnLabel, hSpawnCount};
-    for (int id : {(int)ID_SPAWN, (int)ID_DAY, (int)ID_DUSK, (int)ID_NIGHT}) all.push_back(GetDlgItem(g_content, id));
+    for (int id : {(int)ID_BLUEPRINTS, (int)ID_SPAWN, (int)ID_DAY, (int)ID_DUSK, (int)ID_NIGHT}) all.push_back(GetDlgItem(g_content, id));
     all.insert(all.end(), hZombie, hZombie + ZOMBIES);
     for (auto& o : g_options) {
         for (HWND h : {o.h, o.hLabel, o.hUnit}) if (h) { if (HostOnly(o.id)) all.push_back(h); else EnableWindow(h, TRUE); }
@@ -3189,6 +3264,13 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case ID_TELEPORT: {
             std::wstring res;
             SetStatus(RunOnMain([&] { res = MT_Teleport(); }) ? res : T(L"Game not responding."));
+            break;
+        }
+        case ID_BLUEPRINTS: {
+            if (MessageBoxW(g_wnd, T(L"Unlock all blueprints for all players?\n\nThis cannot be undone once the game has saved. Make a copy of your save first."), T(L"Unlock all blueprints"),
+                            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) break;
+            std::wstring res;
+            SetStatus(RunOnMain([&] { res = MT_UnlockBlueprints(); }, 30000) ? res : T(L"Game not responding."));
             break;
         }
         case ID_MACHINE: case ID_KILLALL: {
