@@ -24,7 +24,7 @@
 #include "loader_api.h"
 #include "ui_strings.h"
 
-static const wchar_t* VERSION = L"v1.0.0";
+static const wchar_t* VERSION = L"v1.1.0";
 
 // UI language: true = German texts from ui_strings.h, false = English.
 static bool g_uiDe = false;
