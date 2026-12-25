@@ -1149,7 +1149,8 @@ static Il2CppObject* LocalPlayerNetworkObject() {
     return nullptr;
 }
 
-static std::wstring MT_KillAllZombies() {
+enum { HIT_HEADSHOT = 11 };                                    // value of SFXUse in the game, the type of a hit
+static std::wstring MT_KillAllZombies(bool headshots) {
     g_lastError.clear();
     Il2CppClass* ec = FindClass("", "EnemyController");
     if (!ec) return L"EnemyController class not found.";
@@ -1165,7 +1166,12 @@ static std::wstring MT_KillAllZombies() {
         float amount = (hp > 0 ? hp : 0) + (sh > 0 ? sh : 0);
         amount = amount * 10.0f + 10000.0f;   // generous margin for armor/difficulty modifiers
         bool ok = false;
-        if (attacker)
+        if (attacker && headshots) {
+            int32_t type = HIT_HEADSHOT; float range = 0;
+            if (const MethodInfo* m = FindMethod(il2cpp_object_get_class(h), "Damage", 4, {"Single", "NetworkObject", "SFXUse", "Single"})) Call(m, h, {&amount, attacker, &type, &range}, &ok);
+            else Log("Kill all: headshots not available");
+        }
+        if (attacker && !ok)
             if (const MethodInfo* m = FindMethodPrefix(il2cpp_object_get_class(h), "Damage", {"Single", "NetworkObject"}))
                 if (il2cpp_method_get_param_count(m) == 2) Call(m, h, {&amount, attacker}, &ok);
         if (!BoolCall(h, "IsAlive")) { killed++; continue; }
@@ -1374,6 +1380,7 @@ enum {
     O_NOWEAR,
     O_INSTANT,
     O_STAMINA,
+    O_HEADSHOT,
     O_JUMP, O_JUMPS,
     O_SPEED,
     O_GLIDE,
@@ -1389,6 +1396,7 @@ enum {
 };
 static const double kOff[OPTIONS] = {
     0, 0,
+    0,
     0,
     0,
     0,
@@ -1635,6 +1643,63 @@ static void UpdateModifiers(const Extras& x) {
     SetModifier(STAT_DURABILITY, x.On(O_NOWEAR), 1e6f);        // the game divides the wear by this
 }
 
+// Kills count as headshots: the last hit decides, and its type comes from the weapon. A random critical hit would
+// replace that type, so there are none meanwhile. Arrows and the like carry a type of their own, new ones copy it from their prefab.
+static Held g_weapons;
+static std::map<std::wstring, int32_t> g_projectiles;            // name of the prefab, its own type
+static void SetHeadshot(Il2CppObject* weapon, bool on) {
+    SetField<int32_t>(weapon, "m_DamageType", on ? HIT_HEADSHOT : Original<int32_t>(weapon, "m_DamageType"));
+    SetField<float>(weapon, "m_CriticalHitChance", on ? -1e6 : Original<float>(weapon, "m_CriticalHitChance"));
+}
+static void SetProjectiles(bool on) {
+    Il2CppClass* k = FindClass("Opsive", "TrajectoryObject");
+    const MethodInfo* all = k && A.resources ? FindMethod(A.resources, "FindObjectsOfTypeAll", 1, {"Type"}) : nullptr;
+    if (!all) { LogOnce("projectiles not found"); return; }
+    for (Il2CppObject* o : ListItems(Call(all, nullptr, {TypeObject(k)}))) {
+        std::wstring name = UnityName(o);
+        auto it = g_projectiles.find(name.substr(0, name.find(L"(Clone)")));
+        int32_t* type = (int32_t*)FieldPtr(o, "m_DamageType");
+        if (type && it != g_projectiles.end()) *type = on ? HIT_HEADSHOT : it->second;
+    }
+}
+static void UpdateHeadshots(bool on) {
+    if (!on) {
+        for (Il2CppObject* w : g_weapons.objects) if (Alive(w)) SetHeadshot(w, false);
+        if (!g_projectiles.empty()) SetProjectiles(false);
+        g_projectiles.clear(); g_weapons.Clear();
+        return;
+    }
+    Il2CppObject* move = Player(P_MOVE);
+    if (!move) return;
+    const bool search = g_weapons.Old(2000);
+    if (search) {
+        Il2CppObject* go = CallByName(move, "get_gameObject");
+        const MethodInfo* get = A.gameObject ? FindMethod(A.gameObject, "GetComponentsInChildren", 2, {"Type", "Boolean"}) : nullptr;
+        if (!go || !get) { LogOnce("weapons not found"); return; }
+        std::vector<Il2CppObject*> mine;
+        bool inactive = true;                                      // weapons that are not in the hand
+        for (const char* kind : {"ShootableWeapon", "MeleeWeapon"})
+            if (Il2CppClass* k = FindClass("Opsive", kind))
+                for (Il2CppObject* w : ListItems(Call(get, go, {TypeObject(k), &inactive}))) mine.push_back(w);
+        for (Il2CppObject* w : g_weapons.objects)                  // no longer ours
+            if (Alive(w) && std::find(mine.begin(), mine.end(), w) == mine.end()) SetHeadshot(w, false);
+        g_weapons.Set(mine);
+    }
+    bool fresh = false;
+    for (Il2CppObject* w : g_weapons.objects) {
+        if (!Alive(w)) continue;
+        SetHeadshot(w, true);
+        Il2CppObject* prefab = search ? FieldObj(w, "m_Projectile") : nullptr;
+        if (!prefab || !Alive(prefab)) continue;
+        Il2CppObject* p = Component(prefab, "Opsive", "TrajectoryObject");
+        int32_t* type = (int32_t*)FieldPtr(p, "m_DamageType");
+        if (!type || *type == HIT_HEADSHOT) continue;
+        g_projectiles.insert({UnityName(prefab), *type});
+        fresh = true;
+    }
+    if (fresh) SetProjectiles(true);
+}
+
 // Finishes a running reload early, with the same calls that the animation makes at its end.
 static void UpdateReload(const Extras& x) {
     static DWORD since;
@@ -1826,6 +1891,7 @@ static void MT_Extras(const Extras& x) {
     if (slow) UpdateGlider(x);
     if (slow) UpdateModifiers(x);
     if (x.On(O_INSTANT) || x.On(O_RELOAD)) UpdateReload(x);
+    if (slow && (x.On(O_HEADSHOT) || g_weapons.at)) UpdateHeadshots(x.On(O_HEADSHOT));
     if (slow && (x.On(O_MACHINE) || !g_protected.empty())) UpdateMachine(x.On(O_MACHINE));
     if (x.On(O_FUEL)) UpdateFuel(x.v[O_FUEL] / 100); else g_energy.clear();
     if (slow && (x.On(O_HEAT) || g_heaters.at)) UpdateHeaters(x.v[O_HEAT]);
@@ -1845,6 +1911,7 @@ static void MT_ExtrasOff() {
     UpdateSpeed(x);
     UpdateGlider(x);
     if (!g_modifiers.empty()) UpdateModifiers(x);
+    if (g_weapons.at) UpdateHeadshots(false);
     if (!g_protected.empty()) UpdateMachine(false);
     if (g_heaters.at) UpdateHeaters(1);
     if (g_drive.at) UpdateGears(x);
@@ -2279,6 +2346,7 @@ static Option g_options[] = {
     {O_NOWEAR, SEC_PLAYER, L"NoWear", L"Tools and weapons do not wear out", true},
     {O_INSTANT, SEC_PLAYER, L"InstantReload", L"Instant reload", true},
     {O_STAMINA, SEC_PLAYER, L"Stamina", L"Unlimited stamina", true},
+    {O_HEADSHOT, SEC_PLAYER, L"Headshots", L"Kills count as headshots", true},
     {O_JUMP, SEC_PLAYER, L"JumpHeight", L"Jump height \u00D7", false, 1, 20, L""},
     {O_JUMPS, SEC_PLAYER, L"Jumps", L"Jumps in a row", false, 1, 99, L""},
     {O_SPEED, SEC_PLAYER, L"MoveSpeed", L"Movement speed \u00D7", false, 1, 10, L""},
@@ -3001,7 +3069,7 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case ID_MACHINE: case ID_KILLALL: {
             std::wstring res;
             bool ok = LOWORD(wp) == ID_MACHINE ? RunOnMain([&] { res = MT_RepairMachine(); }, 30000)
-                                               : RunOnMain([&] { res = MT_KillAllZombies(); }, 30000);
+                                               : RunOnMain([&] { res = MT_KillAllZombies(g_extras.On(O_HEADSHOT)); }, 30000);
             SetStatus(ok ? res : T(L"Game not responding."));
             break;
         }

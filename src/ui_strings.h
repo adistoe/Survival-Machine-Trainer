@@ -53,6 +53,7 @@ static const UiString kUiStrings[] = {
     {L"Jumps in a row", L"Spr\u00FCnge am St\u00FCck"},
     {L"Tools and weapons do not wear out", L"Werkzeuge/Waffen ohne Abnutzung"},
     {L"Unlimited stamina", L"Unbegrenzte Ausdauer"},
+    {L"Kills count as headshots", L"Kills z\u00E4hlen als Kopfschuss"},
     {L"Glider speed \u00D7", L"Gleitertempo \u00D7"},
     {L"Damage dealt \u00D7", L"Schaden austeilen \u00D7"},
     {L"Damage taken", L"Schaden einstecken"},
