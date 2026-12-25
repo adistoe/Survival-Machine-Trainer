@@ -29,6 +29,7 @@ This is a fan project without any connection to the developer or publisher of th
 | Invisible to enemies | Enemies ignore you, like with the potion |
 | Tools and weapons do not wear out | Their durability stays the same |
 | Unlimited stamina | Sprinting and fighting do not tire you |
+| Kills count as headshots | Every zombie you kill counts as a headshot, no matter where you hit it |
 | Jump height, jumps in a row | Multiplies the jump height and allows further jumps in the air |
 | Movement speed | Multiplies the walking and running speed |
 | Glider speed | Multiplies the flying speed of the glider |
@@ -98,6 +99,8 @@ Your antivirus program may report the trainer, even if nothing is wrong with it 
 
 **Damage dealt** applies to weapons and tools. Effects like fire or poison keep their usual damage.
 
+**Kills count as headshots** applies to firearms, arrows and melee weapons, and to "Kill all zombies". Explosions, fire, poison and traps keep their usual type. While it is on, your weapons deal no random critical hits, because the game would count those kills as critical instead. The damage of a hit does not become higher.
+
 **Fuel consumption** is not shown in the fuel menu of the game, which still displays the usual time left.
 
 **Repair machine** does not repair objects that belong to a repair quest.
@@ -112,7 +115,7 @@ Your antivirus program may report the trainer, even if nothing is wrong with it 
 
 **Item names:** The game loads only the texts of its active language. For other languages, the trainer may show names derived from the ID.
 
-**Multiplayer:** Use the trainer only in single player or in your own sessions with friends who agree, preferably as the host. Your own inventory is changed locally, the storage and the inventories of other players through the network functions of the game. God mode, damage taken, invisibility and the options for the machine, fuel and heaters need you to be the host, and so do spawning zombies, keeping them away, the gear speeds, the time and the blizzard.
+**Multiplayer:** Use the trainer only in single player or in your own sessions with friends who agree, preferably as the host. Your own inventory is changed locally, the storage and the inventories of other players through the network functions of the game. Damage taken and the options for the machine, fuel and heaters need you to be the host, and so do spawning zombies, keeping them away, the gear speeds, the time and the blizzard. If you are not the host, they are greyed out and off. Your settings are kept for when you host again. God mode and invisibility also work as a guest: the trainer then gives you the effects of the game's potions and keeps renewing them, and switching the option off also ends such a potion you drank yourself. If the game does not offer the effect, the option is greyed out as well.
 
 ### Something does not work?
 
