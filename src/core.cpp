@@ -1386,7 +1386,7 @@ enum {
     O_GLIDE,
     O_DEAL, O_TAKE,
     O_RELOAD,
-    O_MACHINE,
+    O_MACHINE, O_WEAR,
     O_GEAR1, O_GEAR2, O_GEAR3,
     O_TIME,
     O_CALM,
@@ -1405,7 +1405,7 @@ static const double kOff[OPTIONS] = {
     1,
     1, 100,
     1,
-    0,
+    0, 0,
     1, 1, 1,
     0,
     0,
@@ -1782,23 +1782,77 @@ static void UpdateReload(const Extras& x) {
     since = 0;
 }
 
-// Machine parts take no damage; the slow decay over time is repaired as soon as it shows.
+// Attacks and wear are separate: every player's game wears out the core components on its own, without any damage.
+// So the host stops its own wear and sends the health of the components to the others.
 static Held g_structures;
 static std::set<Il2CppObject*> g_protected;                    // parts that were not invincible before
-static void UpdateMachine(bool on) {
+static bool g_wearOff;
+static int SendHealth(const std::vector<Il2CppObject*>& components) {
+    Il2CppClass* k = FindClass("", "SavePlayerData");
+    if (!k) return 0;
+    int players = 0;
+    for (Il2CppObject* p : FindSceneObjects(k)) {
+        if (BoolCall(p, "get_HasInputAuthority")) continue;     // ourselves
+        Il2CppObject* object = FieldObj(p, "Object");
+        int player = object ? UnboxInt(CallByName(object, "get_InputAuthority")) : 0;
+        if (!player) { LogOnce("other player not identified, health of the components not sent"); continue; }
+        for (Il2CppObject* c : components) {
+            float health = HealthVal(CallByName(c, "get_StructureHealth"), "get_HealthValue");
+            bool ok = true;
+            if (health > 0) CallByName(c, "SetHealthRPC", {&player, &health}, &ok);
+            if (!ok) LogOnce("health of a component not sent: " + g_lastError);
+        }
+        players++;
+    }
+    return players;
+}
+// Writes to the log what happens to the components: at the start, every 5 minutes and when one loses health.
+static void LogWear(const std::vector<Il2CppObject*>& components, int players) {
+    static std::map<Il2CppObject*, float> last;
+    static DWORD at;
+    const bool start = !g_wearOff, all = start || GetTickCount() - at >= 300000;
+    if (start) last.clear();
+    if (all) { at = GetTickCount(); Log("Wear: %d components, health sent to %d other players", (int)components.size(), players); }
+    for (Il2CppObject* c : components) {
+        Il2CppObject* h = CallByName(c, "get_StructureHealth");
+        float health = HealthVal(h, "get_HealthValue");
+        auto it = last.find(c);
+        if (all || (it != last.end() && health < it->second - 0.01f)) {
+            Il2CppObject* a = CallByName(h, "get_HealthAttribute");
+            int* type = (int*)FieldPtr(a, "m_AutoUpdateValueType"); float* amount = (float*)FieldPtr(a, "m_AutoUpdateAmount");
+            Log("  %p %s: health %.2f of %.2f%s, wear type %d amount %.4f (game %.4f), host %d, invincible %d", c, ClassName(il2cpp_object_get_class(c)).c_str(), health,
+                HealthVal(h, "get_MaxHealthValue"), all ? "" : (" after " + std::to_string(it->second)).c_str(), type ? *type : -1, amount ? *amount : -1,
+                Original<float>(a, "m_AutoUpdateAmount"), BoolCall(c, "get_HasStateAuthority"), BoolCall(h, "get_Invincible"));
+        }
+        last[c] = health;
+    }
+}
+static void UpdateMachine(bool protect, bool noWear) {
+    std::vector<Il2CppObject*> components;
     for (Il2CppObject* s : HeldObjects(g_structures, "Structure", 2000)) {
         if (IsKind(s, "Repair") || !BoolCall(s, "get_IsPieceBuilt")) continue;
         Il2CppObject* h = CallByName(s, "get_StructureHealth");
         if (!h) continue;
-        if (!on) { if (g_protected.count(h)) SetBool(h, "set_Invincible", false); continue; }
+        const bool component = IsKind(s, "WeakPoint");
+        if (component && (noWear || g_wearOff))
+            if (Il2CppObject* a = CallByName(h, "get_HealthAttribute")) {
+                SetField<float>(a, "m_AutoUpdateAmount", noWear ? 0 : Original<float>(a, "m_AutoUpdateAmount"));
+                components.push_back(s);
+            }
+        if (!protect) { if (g_protected.erase(h)) SetBool(h, "set_Invincible", false); continue; }
         if (!BoolCall(h, "get_Invincible")) { SetBool(h, "set_Invincible", true); g_protected.insert(h); }
         float cur = HealthVal(h, "get_HealthValue"), mx = HealthVal(h, "get_MaxHealthValue");
-        if (cur < 0 || mx <= 0 || cur >= mx * 0.97f) continue;
+        if (cur < 0 || mx <= 0 || cur >= mx * 0.97f || (component && cur > 0 && !noWear)) continue;   // worn, not damaged
         bool useMaterials = false;
-        if (cur > 0) CallByName(h, "HealToFull");
-        else Call(FindMethodPrefix(il2cpp_object_get_class(s), "Repair", {"Boolean"}), s, {&useMaterials});
+        Call(FindMethodPrefix(il2cpp_object_get_class(s), "Repair", {"Boolean"}), s, {&useMaterials});   // for all players
     }
-    if (!on) { g_protected.clear(); g_structures.Clear(); }
+    static DWORD sent;
+    static int players;
+    if (noWear && (!g_wearOff || GetTickCount() - sent >= 10000)) { players = SendHealth(components); sent = GetTickCount(); }
+    if (noWear) LogWear(components, players);
+    g_wearOff = noWear;
+    if (!protect) g_protected.clear();
+    if (!protect && !noWear) g_structures.Clear();
 }
 
 // Gives back a share of the fuel energy used since the last update. The consumption itself stays unchanged,
@@ -1958,7 +2012,7 @@ static void MT_Extras(const Extras& x) {
     if (slow) UpdateModifiers(x);
     if (x.On(O_INSTANT) || x.On(O_RELOAD)) UpdateReload(x);
     if (slow && (x.On(O_HEADSHOT) || g_weapons.at)) UpdateHeadshots(x.On(O_HEADSHOT));
-    if (slow && (x.On(O_MACHINE) || !g_protected.empty())) UpdateMachine(x.On(O_MACHINE));
+    if (slow && (x.On(O_MACHINE) || x.On(O_WEAR) || !g_protected.empty() || g_wearOff)) UpdateMachine(x.On(O_MACHINE), x.On(O_WEAR));
     if (x.On(O_FUEL)) UpdateFuel(x.v[O_FUEL] / 100); else g_energy.clear();
     if (slow && (x.On(O_HEAT) || g_heaters.at)) UpdateHeaters(x.v[O_HEAT]);
     if (slow && (x.On(O_GEAR1) || x.On(O_GEAR2) || x.On(O_GEAR3) || g_drive.at)) UpdateGears(x);
@@ -1978,7 +2032,7 @@ static void MT_ExtrasOff() {
     UpdateGlider(x);
     if (!g_modifiers.empty()) UpdateModifiers(x);
     if (g_weapons.at) UpdateHeadshots(false);
-    if (!g_protected.empty()) UpdateMachine(false);
+    if (!g_protected.empty() || g_wearOff) UpdateMachine(false, false);
     if (g_heaters.at) UpdateHeaters(1);
     if (g_drive.at) UpdateGears(x);
     if (g_areas.at) UpdateCalm(false);
@@ -2420,7 +2474,8 @@ static Option g_options[] = {
     {O_DEAL, SEC_PLAYER, L"DamageDealt", L"Damage dealt \u00D7", false, 1, 1000, L""},
     {O_TAKE, SEC_PLAYER, L"DamageTaken", L"Damage taken", false, 0, 100, L"%"},
     {O_RELOAD, SEC_PLAYER, L"ReloadSpeed", L"Reload speed \u00D7", false, 1, 20, L""},
-    {O_MACHINE, SEC_WORLD, L"ProtectMachine", L"Machine takes no damage", true},
+    {O_MACHINE, SEC_WORLD, L"ProtectMachine", L"No damage from attacks", true},
+    {O_WEAR, SEC_WORLD, L"NoMachineWear", L"Core components do not wear out", true},
     {O_TIME, SEC_WORLD, L"FreezeTime", L"Freeze time", true},
     {O_CALM, SEC_WORLD, L"NoNewZombies", L"No new zombies", true},
     {O_WEATHER, SEC_WORLD, L"Weather", L"Weather:", false, 0, 3, nullptr},
@@ -2437,7 +2492,7 @@ static bool HostOnly(int id) {
     switch (id) {
     case O_GOD: return !(g_potions & 1 << POTION_GOD);
     case O_INVISIBLE: return !(g_potions & 1 << POTION_INVISIBLE);
-    case O_TAKE: case O_MACHINE: case O_GEAR1: case O_GEAR2: case O_GEAR3:
+    case O_TAKE: case O_MACHINE: case O_WEAR: case O_GEAR1: case O_GEAR2: case O_GEAR3:
     case O_TIME: case O_CALM: case O_FUEL: case O_HEAT: return true;
     }
     return false;

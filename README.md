@@ -39,7 +39,8 @@ This is a fan project without any connection to the developer or publisher of th
 
 | World | |
 | --- | --- |
-| Machine takes no damage | Protects all parts of the machine and repairs them automatically |
+| No damage from attacks | Protects all parts of the machine from attacks and repairs damaged ones |
+| Core components do not wear out | Keeps the core components of the machine from losing health over time, for all players |
 | Gear speeds | Multiplies the speed of the machine, separately for its three gears |
 | Fuel consumption | Lowers the fuel consumption of the machine and of heaters, down to 0 % |
 | Heater radius | Multiplies the range in which heaters keep you warm |
@@ -100,6 +101,8 @@ Your antivirus program may report the trainer, even if nothing is wrong with it 
 **Damage dealt** applies to weapons and tools. Effects like fire or poison keep their usual damage.
 
 **Kills count as headshots** applies to firearms, arrows and melee weapons, and to "Kill all zombies". Explosions, fire, poison and traps keep their usual type. While it is on, your weapons deal no random critical hits, because the game would count those kills as critical instead. The damage of a hit does not become higher.
+
+**Core components do not wear out** keeps the current health. To restore what is already worn, use "Repair machine", or switch on "No damage from attacks" as well.
 
 **Fuel consumption** is not shown in the fuel menu of the game, which still displays the usual time left.
 
