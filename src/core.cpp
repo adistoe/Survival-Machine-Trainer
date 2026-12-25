@@ -1412,7 +1412,7 @@ static const double kOff[OPTIONS] = {
     0,
     100, 1,
 };
-struct Extras { double v[OPTIONS]; bool On(int o) const { return v[o] != kOff[o]; } };
+struct Extras { double v[OPTIONS]; bool On(int o) const { return v[o] != kOff[o]; } bool guest = false; };
 
 static void* FieldPtr(Il2CppObject* obj, const char* name) {
     for (Il2CppClass* k = obj ? il2cpp_object_get_class(obj) : nullptr; k; k = il2cpp_class_get_parent(k))
@@ -1456,7 +1456,7 @@ static std::vector<Il2CppObject*> HeldObjects(Held& held, const char* className,
 }
 
 // Components of the local player
-enum { P_SAVE, P_HEALTH, P_MOVE, P_SCALING, P_SKIN, P_STAMINA, P_COUNT };
+enum { P_SAVE, P_HEALTH, P_MOVE, P_SCALING, P_SKIN, P_STAMINA, P_EFFECTS, P_COUNT };
 static Held g_player;
 static Il2CppObject* Component(Il2CppObject* go, const char* ns, const char* className) {
     Il2CppClass* k = FindClass(ns, className);
@@ -1486,6 +1486,7 @@ static Il2CppObject* Player(int part) {
             parts[P_SCALING] = Component(go, "", "LocalCombatScaling");
             parts[P_SKIN] = Component(go, "", "SkinManager");
             parts[P_STAMINA] = Component(go, "", "StaminaController");
+            parts[P_EFFECTS] = Component(go, "GrapePickers", "EffectsController");
             g_player.Set(parts);
         } else g_player.Clear();
     }
@@ -1527,9 +1528,74 @@ static bool g_godOn, g_invisibleOn;
 static void SetBool(Il2CppObject* o, const char* setter, bool on) {
     if (const MethodInfo* m = FindMethod(il2cpp_object_get_class(o), setter, 1)) Call(m, o, {&on}); else LogOnce(std::string("method not found: ") + setter);
 }
-static void UpdateHealth(const Extras& x) {
+// The host decides about hits and what enemies see. A guest therefore uses the effects of the game's potions, which the game
+// passes on to the host.
+enum { POTION_GOD, POTION_INVISIBLE, POTIONS };
+struct Potion {
+    const char *data, *active;                                     // class of the effect, getter on the player's health
+    Held container;                                                // the effect with the fewest side effects
+    Il2CppObject* user = nullptr;                                  // the player that has it from us
+    DWORD at = 0, renew = 0;                                       // start and time until it is renewed, 0 = lasts
+};
+static Potion g_potion[POTIONS] = {{"InvincibilityData", "get_Invincible"}, {"InvisibilityData", "get_Invisible"}};
+static Il2CppObject* PotionContainer(Potion& p) {
+    if (!p.container.objects.empty() && Alive(p.container.objects[0])) return p.container.objects[0];
+    if (!p.container.Old(10000)) return nullptr;
+    std::vector<Il2CppObject*> best;
+    size_t fewest = 0;
+    Il2CppClass* k = FindClass("GrapePickers.Effects", "EffectContainer");
+    const MethodInfo* all = k && A.resources ? FindMethod(A.resources, "FindObjectsOfTypeAll", 1, {"Type"}) : nullptr;
+    if (all) for (Il2CppObject* c : ListItems(Call(all, nullptr, {TypeObject(k)}))) {
+        std::vector<Il2CppObject*> effects = ListItems(FieldObj(c, "allEffects"));
+        if (std::none_of(effects.begin(), effects.end(), [&](Il2CppObject* e) { Il2CppObject* d = FieldObj(e, "data"); return d && IsKind(d, p.data); })) continue;
+        Log("%s: %s with %d effect(s)", p.data, Narrow(UnityName(c)).c_str(), (int)effects.size());
+        if (best.empty() || effects.size() < fewest) { best = {c}; fewest = effects.size(); }
+    }
+    if (best.empty()) LogOnce(std::string("no effect found: ") + p.data);
+    p.container.Set(best);
+    return best.empty() ? nullptr : best[0];
+}
+// Which of them the game offers, one bit each.
+static int MT_Potions() {
+    int found = 0;
+    for (int i = 0; i < POTIONS; i++) if (PotionContainer(g_potion[i])) found |= 1 << i;
+    return found;
+}
+static void UpdatePotion(Potion& p, bool on) {
+    if (!on && !p.user) return;
+    Il2CppObject *user = Player(P_EFFECTS), *h = Player(P_HEALTH);
+    if (!user || !h) return;
+    if (p.user != user) p.user = nullptr;                          // another game
+    if (!on && !p.user) return;
+    Il2CppObject* c = PotionContainer(p);
+    Il2CppClass* k = il2cpp_object_get_class(user);
+    const MethodInfo *add = FindMethod(k, "Register", 2, {"EffectContainer", "IApplier"}), *remove = FindMethod(k, "Remove", 1, {"EffectContainer"});
+    if (!c || !add || !remove) { LogOnce("effects not available"); p.user = nullptr; return; }
+    if (!on) { Call(remove, user, {c}); p.user = nullptr; return; }
+    const DWORD age = GetTickCount() - p.at;
+    if (p.user && age < 1000) return;
+    if (p.user && BoolCall(h, p.active) && (!p.renew || age < p.renew)) return;
+    if (HealthVal(h, "get_HealthValue") <= 0) return;
+    if (p.user) Call(remove, user, {c});                           // no old timer may end the new effect
+    bool ok;
+    Call(add, user, {c, user}, &ok);
+    p.user = user; p.at = GetTickCount(); p.renew = 0;
+    if (!ok) return;
+    for (Il2CppObject* e : ListItems(FieldObj(c, "allEffects"))) {
+        Il2CppObject* d = FieldObj(e, "data");
+        if (!d || !IsKind(d, p.data)) continue;
+        Il2CppObject* t = CallByName(e, "GetDuration", {user, c});
+        float seconds = t ? *(float*)il2cpp_object_unbox(t) : 0;
+        if (seconds > 0 && seconds < 86400) p.renew = (DWORD)(seconds * 500);   // after half of the time
+    }
+}
+
+static void UpdateHealth(Extras x) {
     Il2CppObject* h = Player(P_HEALTH);
     if (!h) return;
+    UpdatePotion(g_potion[POTION_GOD], x.guest && x.On(O_GOD));
+    UpdatePotion(g_potion[POTION_INVISIBLE], x.guest && x.On(O_INVISIBLE));
+    if (x.guest) x.v[O_GOD] = x.v[O_INVISIBLE] = 0;                // the rest is for the host
     if (x.On(O_GOD)) {
         if (!BoolCall(h, "get_Invincible")) SetBool(h, "set_Invincible", true);
         g_godOn = true;
@@ -2366,9 +2432,12 @@ static Option g_options[] = {
 };
 static Extras g_extras;               // chosen values
 static bool g_client;                 // the player is not the host
+static int g_potions;                 // what a guest can do with the effects of potions, see MT_Potions
 static bool HostOnly(int id) {
     switch (id) {
-    case O_GOD: case O_INVISIBLE: case O_TAKE: case O_MACHINE: case O_GEAR1: case O_GEAR2: case O_GEAR3:
+    case O_GOD: return !(g_potions & 1 << POTION_GOD);
+    case O_INVISIBLE: return !(g_potions & 1 << POTION_INVISIBLE);
+    case O_TAKE: case O_MACHINE: case O_GEAR1: case O_GEAR2: case O_GEAR3:
     case O_TIME: case O_CALM: case O_FUEL: case O_HEAT: return true;
     }
     return false;
@@ -2376,6 +2445,7 @@ static bool HostOnly(int id) {
 // Values in use: what only the host can change stays off for others, but keeps its setting.
 static Extras ActiveExtras() {
     Extras x = g_extras;
+    x.guest = g_client;
     if (!g_client) return x;
     for (int i = 0; i < OPTIONS; i++) if (HostOnly(i)) x.v[i] = kOff[i];
     if (x.v[O_WEATHER] == WEATHER_BLIZZARD) x.v[O_WEATHER] = WEATHER_GAME;
@@ -2826,14 +2896,14 @@ static void ApplyUiLanguage(bool force) {
 }
 
 // Greys out what only the host can do.
-static void SetClient(bool client) {
-    if (client == g_client) return;
-    g_client = client;
+static void SetClient(bool client, int potions = 0) {
+    if (client == g_client && potions == g_potions) return;
+    g_client = client; g_potions = potions;
     std::vector<HWND> all{hTimeLabel, hMiddle, hSpawnLabel, hSpawnCount};
     for (int id : {(int)ID_SPAWN, (int)ID_DAY, (int)ID_DUSK, (int)ID_NIGHT}) all.push_back(GetDlgItem(g_content, id));
     all.insert(all.end(), hZombie, hZombie + ZOMBIES);
     for (auto& o : g_options) {
-        if (HostOnly(o.id)) for (HWND h : {o.h, o.hLabel, o.hUnit}) if (h) all.push_back(h);
+        for (HWND h : {o.h, o.hLabel, o.hUnit}) if (h) { if (HostOnly(o.id)) all.push_back(h); else EnableWindow(h, TRUE); }
         if (o.List()) FillWeather(o.h);
     }
     if (client && std::find(all.begin(), all.end(), GetFocus()) != all.end()) SetFocus(g_wnd);   // a disabled field would keep the keyboard
@@ -2843,8 +2913,8 @@ static void SetClient(bool client) {
     for (HWND s : hSection) InvalidateRect(s, nullptr, FALSE);
 }
 static void UpdateClient() {
-    bool client = false;
-    if (RunOnMain([&] { client = MT_IsClient(); }, 1000)) SetClient(client);
+    bool client = false; int potions = 0;
+    if (RunOnMain([&] { client = MT_IsClient(); if (client) potions = MT_Potions(); }, 1000)) SetClient(client, potions);
 }
 
 static void SaveWindow() {
