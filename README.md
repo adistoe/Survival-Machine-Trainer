@@ -144,7 +144,11 @@ cmake --preset release
 cmake --build --preset release
 ```
 
-The EXE and both DLLs are in `build/release`.
+The EXE and both DLLs are in `build/release`. The preset `debug` also builds `SMTrainerDemo.exe`, which draws the window with invented inventories for the screenshot:
+
+```powershell
+build/debug/SMTrainerDemo.exe <existing folder> 1354 1092 en
+```
 
 ### Source code
 
@@ -156,6 +160,7 @@ The EXE and both DLLs are in `build/release`.
 | `src/unity` | Access to the classes and objects of the game through IL2CPP |
 | `src/lang` | Translations |
 | `src/loader` | The EXE and the DLL that load the trainer into the game |
+| `demo` | Draws the window with invented inventories for the screenshot |
 
 The code is formatted with `clang-format` (see `.clang-format`).
 

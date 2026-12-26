@@ -5,6 +5,8 @@ if(NOT MINGW)
   message(FATAL_ERROR "Only MinGW-w64 is supported")
 endif()
 
+option(SMT_BUILD_DEMO "Build the screenshot demo" OFF)
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -72,3 +74,12 @@ target_link_libraries(SMTrainerLoader PRIVATE user32)
 add_executable(SMTrainer WIN32 src/loader/injector.cpp)
 target_link_options(SMTrainer PRIVATE -municode)
 target_link_libraries(SMTrainer PRIVATE user32)
+
+if(SMT_BUILD_DEMO)
+  # The real window with invented inventories instead of the ones from the game
+  add_executable(SMTrainerDemo demo/demo.cpp ${CORE_SOURCES})
+  target_compile_options(SMTrainerDemo PRIVATE
+    $<$<COMPILE_LANGUAGE:CXX>:SHELL:-include ${CMAKE_SOURCE_DIR}/demo/offscreen.h>)
+  target_link_options(SMTrainerDemo PRIVATE -municode)
+  target_link_libraries(SMTrainerDemo PRIVATE user32 gdi32)
+endif()
