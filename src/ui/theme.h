@@ -24,3 +24,6 @@ struct Theme {
 };
 
 extern Theme g_theme;
+
+void CreateTheme();
+void DeleteTheme();

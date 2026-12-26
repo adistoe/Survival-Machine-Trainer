@@ -47,6 +47,7 @@ set(CORE_SOURCES
   src/game/zombies.cpp
   src/lang/lang.cpp
   src/ui/actions.cpp
+  src/ui/commands.cpp
   src/ui/controls.cpp
   src/ui/create_controls.cpp
   src/ui/drawing.cpp

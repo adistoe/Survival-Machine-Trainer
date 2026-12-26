@@ -8,17 +8,10 @@
 
 #include "core/app.h"
 #include "core/settings.h"
-#include "game/blueprints.h"
-#include "game/diagnostics.h"
-#include "game/machine.h"
 #include "game/options.h"
-#include "game/player.h"
-#include "game/time_of_day.h"
-#include "game/weather.h"
-#include "game/zombies.h"
-#include "lang/lang.h"
 #include "loader/loader_api.h"
 #include "ui/actions.h"
+#include "ui/commands.h"
 #include "ui/controls.h"
 #include "ui/create_controls.h"
 #include "ui/drawing.h"
@@ -30,6 +23,10 @@
 #include "ui/refresh.h"
 #include "ui/table.h"
 #include "ui/theme.h"
+
+static const wchar_t* const WINDOW_CLASS = L"SMTrainerWnd";
+static const wchar_t* const PANEL_CLASS = L"SMTrainerPanel";
+static const int MIN_WIDTH = 840, MIN_HEIGHT = 480;
 
 static const UINT WM_CHECK_SELECTION = WM_APP + 0x3B1;
 
@@ -53,56 +50,133 @@ static void SaveWindow() {
     IniSet(L"WindowH", r.bottom - r.top);
 }
 
+static HWND CreatePanel(HWND parent, DWORD style) {
+    return CreateWindowExW(WS_EX_CONTROLPARENT, PANEL_CLASS, L"", WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | style, 0, 0,
+                           10, 10, parent, nullptr, g_app.instance, nullptr);
+}
+
+static void OnCreate(HWND h) {
+    g_window.main = h;
+    g_window.content = CreatePanel(h, WS_VSCROLL);
+    g_window.bar = CreatePanel(h, 0);
+    CreateControls();
+    SetTimer(h, START_TIMER, 100, nullptr);
+    SetTimer(h, AUTO_TIMER, AUTO_INTERVAL_MS, nullptr);
+    SetTimer(h, EXTRAS_TIMER, 100, nullptr);
+}
+
+static void LimitSize(HWND h, MINMAXINFO* mm) {
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    int w = S(MIN_WIDTH), ht = S(MIN_HEIGHT);
+    if (GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi)) {
+        w = std::min(w, (int)(mi.rcWork.right - mi.rcWork.left));
+        ht = std::min(ht, (int)(mi.rcWork.bottom - mi.rcWork.top));
+    }
+    mm->ptMinTrackSize = {w, ht};
+}
+
+static void OnTimer(HWND h, WPARAM timer) {
+    if (timer == START_TIMER) {
+        KillTimer(h, START_TIMER);
+        BusyGuard busy;
+        Refresh();
+    }
+    if (timer == AUTO_TIMER) {
+        if (!g_ui.busy) {
+            BusyGuard busy;
+            UpdateClient();
+        }
+        AutoRefresh();
+    }
+    if (timer == EXTRAS_TIMER) {
+        UpdateExtras();
+        SpawnStep();
+    }
+}
+
+static Table* TableOf(HWND h) {
+    if (!h)
+        return nullptr;
+    return h == g_inventoryControls.inventories ? &g_tables.inventories
+           : h == g_inventoryControls.items     ? &g_tables.items
+           : h == g_inventoryControls.catalog   ? &g_tables.catalog
+                                                : nullptr;
+}
+
+static void OnSelection(HWND h, const Table* t, const NMLISTVIEW* v) {
+    bool is = v->uNewState & LVIS_SELECTED, was = v->uOldState & LVIS_SELECTED;
+    if (!(v->uChanged & LVIF_STATE) || is == was)
+        return;
+    if (t == &g_tables.items)
+        ShowAmount();
+    if (t == &g_tables.inventories && is) {
+        BusyGuard busy;
+        ReloadStacks();
+        SetStatus(L"");
+    }
+    if (t == &g_tables.inventories && !is)
+        PostMessageW(h, WM_CHECK_SELECTION, 0, 0);
+}
+
+static LRESULT DrawRow(NMLVCUSTOMDRAW* d) {
+    if (d->nmcd.dwDrawStage == CDDS_PREPAINT)
+        return CDRF_NOTIFYITEMDRAW;
+    if (d->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) {
+        d->clrText = C_TEXT;
+        d->clrTextBk = d->nmcd.dwItemSpec % 2 ? C_ROW : C_CARD;
+    }
+    return CDRF_DODEFAULT;
+}
+
+static LRESULT OnNotify(HWND h, WPARAM wp, LPARAM lp) {
+    const NMHDR* n = (NMHDR*)lp;
+    if (Table* t = TableOf(n->hwndFrom)) {
+        if (n->code == LVN_COLUMNCLICK) {
+            SortBy(*t, ((NMLISTVIEW*)lp)->iSubItem);
+            return 0;
+        }
+        if (n->code == LVN_ITEMCHANGED && !g_ui.fillingTable) {
+            OnSelection(h, t, (NMLISTVIEW*)lp);
+            return 0;
+        }
+        if (n->code == NM_CUSTOMDRAW)
+            return DrawRow((NMLVCUSTOMDRAW*)lp);
+    }
+    return DefWindowProcW(h, WM_NOTIFY, wp, lp);
+}
+
+// Saves everything, restores the values of the game and closes the window.
+static void CloseTrainer(HWND h) {
+    SaveWindow();
+    for (auto& o : g_options)
+        IniSet(o.key, NumberText(g_optionState.values.v[o.id]));
+    if (g_optionState.running)
+        RunOnMain([] { MT_ExtrasOff(); }, 3000);
+    RECT wr;
+    if (!IsIconic(h) && !IsZoomed(h) && GetWindowRect(h, &wr)) {
+        g_app.loader->winX = wr.left;
+        g_app.loader->winY = wr.top;
+    }
+    DestroyWindow(h);
+}
+
 static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_CREATE:
-        g_window.main = h;
-        g_window.content = CreateWindowExW(WS_EX_CONTROLPARENT, L"SMTrainerPanel", L"",
-                                           WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_CLIPCHILDREN, 0, 0, 10, 10, h,
-                                           nullptr, g_app.instance, nullptr);
-        g_window.bar =
-            CreateWindowExW(WS_EX_CONTROLPARENT, L"SMTrainerPanel", L"", WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN, 0, 0,
-                            10, 10, h, nullptr, g_app.instance, nullptr);
-        CreateControls();
-        SetTimer(h, START_TIMER, 100, nullptr);
-        SetTimer(h, AUTO_TIMER, AUTO_INTERVAL_MS, nullptr);
-        SetTimer(h, EXTRAS_TIMER, 100, nullptr);
+        OnCreate(h);
         return 0;
     case WM_SIZE:
         Layout();
         return 0;
-    case WM_GETMINMAXINFO: {
-        MINMAXINFO* mm = (MINMAXINFO*)lp;
-        MONITORINFO mi{};
-        mi.cbSize = sizeof(mi);
-        int w = S(840), ht = S(480);
-        if (GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi)) {
-            w = std::min(w, (int)(mi.rcWork.right - mi.rcWork.left));
-            ht = std::min(ht, (int)(mi.rcWork.bottom - mi.rcWork.top));
-        }
-        mm->ptMinTrackSize = {w, ht};
+    case WM_GETMINMAXINFO:
+        LimitSize(h, (MINMAXINFO*)lp);
         return 0;
-    }
     case WM_DRAWITEM:
         DrawButton((DRAWITEMSTRUCT*)lp);
         return TRUE;
     case WM_TIMER:
-        if (wp == START_TIMER) {
-            KillTimer(h, START_TIMER);
-            BusyGuard busy;
-            Refresh();
-        }
-        if (wp == AUTO_TIMER) {
-            if (!g_ui.busy) {
-                BusyGuard busy;
-                UpdateClient();
-            }
-            AutoRefresh();
-        }
-        if (wp == EXTRAS_TIMER) {
-            UpdateExtras();
-            SpawnStep();
-        }
+        OnTimer(h, wp);
         return 0;
     case WM_CHECK_SELECTION:  // a click below the last row removes the selection
         if (SelColl() < 0) {
@@ -110,225 +184,19 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             SetStatus(L"");
         }
         return 0;
-    case WM_NOTIFY: {
-        NMHDR* n = (NMHDR*)lp;
-        Table* t = n->hwndFrom == g_inventoryControls.inventories ? &g_tables.inventories
-                   : n->hwndFrom == g_inventoryControls.items     ? &g_tables.items
-                   : n->hwndFrom == g_inventoryControls.catalog   ? &g_tables.catalog
-                                                                  : nullptr;
-        if (!t || !n->hwndFrom)
-            break;
-        if (n->code == LVN_COLUMNCLICK) {
-            SortBy(*t, ((NMLISTVIEW*)lp)->iSubItem);
-            return 0;
-        }
-        if (n->code == LVN_ITEMCHANGED && !g_ui.fillingTable) {
-            NMLISTVIEW* v = (NMLISTVIEW*)lp;
-            bool is = v->uNewState & LVIS_SELECTED, was = v->uOldState & LVIS_SELECTED;
-            if (!(v->uChanged & LVIF_STATE) || is == was)
-                return 0;
-            if (t == &g_tables.items)
-                ShowAmount();
-            if (t == &g_tables.inventories && is) {
-                BusyGuard busy;
-                ReloadStacks();
-                SetStatus(L"");
-            }
-            if (t == &g_tables.inventories && !is)
-                PostMessageW(h, WM_CHECK_SELECTION, 0, 0);
-            return 0;
-        }
-        if (n->code == NM_CUSTOMDRAW) {
-            NMLVCUSTOMDRAW* d = (NMLVCUSTOMDRAW*)lp;
-            if (d->nmcd.dwDrawStage == CDDS_PREPAINT)
-                return CDRF_NOTIFYITEMDRAW;
-            if (d->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) {
-                d->clrText = C_TEXT;
-                d->clrTextBk = d->nmcd.dwItemSpec % 2 ? C_ROW : C_CARD;
-            }
-            return CDRF_DODEFAULT;
-        }
-        break;
-    }
-    case WM_COMMAND: {
-        if (g_ui.fillingTable || g_optionState.filling)
-            return 0;
-        BusyGuard busy;
-        int code = HIWORD(wp);
-        for (auto& o : g_options) {
-            if (LOWORD(wp) != ID_OPTION + o.id)
-                continue;
-            if (code != (o.check ? BN_CLICKED : o.List() ? CBN_SELCHANGE : EN_CHANGE) && code != EN_KILLFOCUS)
-                return 0;
-            if (g_optionState.client && o.id == O_WEATHER && OptionValue(o) == WEATHER_BLIZZARD) {
-                ShowOption(o, g_optionState.values.v[o.id]);
-                SetStatus(T(L"Only the host can start a blizzard."));
-                return 0;
-            }
-            ReadOptions();
-            if (code == EN_KILLFOCUS && !o.check)
-                ShowOption(o, g_optionState.values.v[o.id]);
-            IniSet(o.key, NumberText(g_optionState.values.v[o.id]));  // at once, the game can end at any time
-            for (HWND s : g_window.sections)
-                InvalidateRect(s, nullptr, FALSE);
-            return 0;
-        }
-        switch (LOWORD(wp)) {
-        case ID_REFRESH:
-            Refresh();
-            break;
-        case ID_RELOAD:
-            SetStatus(T(L"Reloading editor \u2026"));
-            g_app.loader->RequestReload();
-            break;
-        case ID_DIAG: {
-            SetStatus(T(L"Running diagnostics \u2026"));
-            std::wstring res;
-            if (!RunOnMain([&] { res = MT_Diagnose(); }, 120000))
-                res = T(L"Game not responding.");
-            SetStatus(res);
-            break;
-        }
-        case ID_COLLSEARCH:
-            if (code == EN_CHANGE) {
-                FillColls(nullptr, true);
-                ReloadStacks();
-            }
-            break;
-        case ID_SEARCH:
-            if (code == EN_CHANGE)
-                FillDefs(true);
-            break;
-        case ID_SETAMOUNT:
-            ChangeStack(false);
-            break;
-        case ID_DELETE:
-            ChangeStack(true);
-            break;
-        case ID_REPAIR:
-            RepairItems(false);
-            break;
-        case ID_REPAIRALL:
-            RepairItems(true);
-            break;
-        case ID_ADD:
-            AddItem();
-            break;
-        case ID_FIND:
-            FindItem();
-            break;
-        case ID_LANG:
-            if (code == CBN_SELCHANGE)
-                ChooseNames();
-            break;
-        case ID_RESET:
-            ResetOptions();
-            break;
-        case ID_SPAWN:
-            SpawnZombies();
-            break;
-        case ID_MIDDLE:
-            if (code == BN_CLICKED)
-                IniSet(L"TimeMiddle", SendMessageW(g_worldControls.middle, BM_GETCHECK, 0, 0) == BST_CHECKED);
-            break;
-        case ID_DAY:
-        case ID_DUSK:
-        case ID_NIGHT: {
-            int to = LOWORD(wp) - ID_DAY;
-            bool middle = SendMessageW(g_worldControls.middle, BM_GETCHECK, 0, 0) == BST_CHECKED;
-            std::wstring res;
-            if (!RunOnMain([&] { res = MT_SetTime(to, middle); }, 5000))
-                res = T(L"Game not responding.");
-            SetStatus(res);
-            break;
-        }
-        case ID_SPAWNCOUNT: {
-            bool ok;
-            int n = ReadInt(g_worldControls.spawnCount, ok);
-            if (code == EN_CHANGE && ok && n >= 1 && n <= MAX_SPAWN)
-                IniSet(L"SpawnCount", n);
-            break;
-        }
-        case ID_ZOMBIE ... ID_ZOMBIE + ZOMBIES - 1: {
-            int i = LOWORD(wp) - ID_ZOMBIE;
-            if (code == BN_CLICKED)
-                IniSet(std::wstring(L"Spawn") + kZombies[i].key,
-                       SendMessageW(g_worldControls.zombieTypes[i], BM_GETCHECK, 0, 0) == BST_CHECKED);
-            break;
-        }
-        case ID_TELEPORT: {
-            std::wstring res;
-            SetStatus(RunOnMain([&] { res = MT_Teleport(); }) ? res : T(L"Game not responding."));
-            break;
-        }
-        case ID_BLUEPRINTS: {
-            if (MessageBoxW(
-                    g_window.main,
-                    T(L"Unlock all blueprints for all players?\n\nThis cannot be undone once the game has saved. Make a copy of your save first."),
-                    T(L"Unlock all blueprints"), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
-                break;
-            std::wstring res;
-            SetStatus(RunOnMain([&] { res = MT_UnlockBlueprints(); }, 30000) ? res : T(L"Game not responding."));
-            break;
-        }
-        case ID_MACHINE:
-        case ID_KILLALL: {
-            std::wstring res;
-            bool ok = LOWORD(wp) == ID_MACHINE
-                          ? RunOnMain([&] { res = MT_RepairMachine(); }, 30000)
-                          : RunOnMain([&] { res = MT_KillAllZombies(g_optionState.values.On(O_HEADSHOT)); }, 30000);
-            SetStatus(ok ? res : T(L"Game not responding."));
-            break;
-        }
-        case ID_SECTION:
-        case ID_SECTION + 1: {
-            int k = LOWORD(wp) - ID_SECTION;
-            g_layout.open[k] = !g_layout.open[k];
-            IniSet(L"SectionOpen" + std::to_wstring(k), g_layout.open[k]);
-            Layout();
-            break;
-        }
-        case IDOK:  // Enter in an amount field
-            if (GetFocus() == g_inventoryControls.amount)
-                ChangeStack(false);
-            else if (GetFocus() == g_inventoryControls.addAmount)
-                AddItem();
-            else if (GetFocus() == g_worldControls.spawnCount)
-                SpawnZombies();
-            break;
-        case IDCANCEL:  // Esc in a search field
-            if (GetFocus() == g_inventoryControls.catalogSearch || GetFocus() == g_inventoryControls.inventorySearch) {
-                SetWindowTextW(GetFocus(), L"");
-                if (GetFocus() == g_inventoryControls.catalogSearch)
-                    FillDefs();
-                else {
-                    FillColls();
-                    ReloadStacks();
-                }
-            }
-            break;
-        }
+    case WM_NOTIFY:
+        return OnNotify(h, wp, lp);
+    case WM_COMMAND:
+        OnCommand(LOWORD(wp), HIWORD(wp));
         return 0;
-    }
     // Closing the window ends the trainer. The loader stays in the game; starting SMTrainer.exe again loads the trainer
     // anew.
     case WM_CLOSE:
         Log("Window closed");
         [[fallthrough]];
-    case WM_TRAINER_STOP: {
-        SaveWindow();
-        for (auto& o : g_options)
-            IniSet(o.key, NumberText(g_optionState.values.v[o.id]));
-        if (g_optionState.running)
-            RunOnMain([] { MT_ExtrasOff(); }, 3000);
-        RECT wr;
-        if (!IsIconic(h) && !IsZoomed(h) && GetWindowRect(h, &wr)) {
-            g_app.loader->winX = wr.left;
-            g_app.loader->winY = wr.top;
-        }
-        DestroyWindow(h);
+    case WM_TRAINER_STOP:
+        CloseTrainer(h);
         return 0;
-    }
     case WM_EXITSIZEMOVE:
         SaveWindow();
         return 0;
@@ -346,89 +214,105 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(h, msg, wp, lp);
 }
 
-DWORD WINAPI UiThread(LPVOID ready) {
-    wchar_t self[MAX_PATH] = L"";
-    GetModuleFileNameW(g_app.instance, self, MAX_PATH);
-    ACTCTXW ac{};
-    ac.cbSize = sizeof(ac);
-    ac.dwFlags = ACTCTX_FLAG_HMODULE_VALID | ACTCTX_FLAG_RESOURCE_NAME_VALID;
-    ac.hModule = g_app.instance;
-    ac.lpSource = self;
-    ac.lpResourceName = MAKEINTRESOURCEW(2);
-    HANDLE actx = CreateActCtxW(&ac);
+// Modern look for the windows of this thread, as long as it exists
+class ModernLook {
+public:
+    ModernLook() {
+        wchar_t self[MAX_PATH] = L"";
+        GetModuleFileNameW(g_app.instance, self, MAX_PATH);
+        ACTCTXW ac{};
+        ac.cbSize = sizeof(ac);
+        ac.dwFlags = ACTCTX_FLAG_HMODULE_VALID | ACTCTX_FLAG_RESOURCE_NAME_VALID;
+        ac.hModule = g_app.instance;
+        ac.lpSource = self;
+        ac.lpResourceName = MAKEINTRESOURCEW(2);
+        context = CreateActCtxW(&ac);
+        if (context != INVALID_HANDLE_VALUE)
+            ActivateActCtx(context, &cookie);
+        else
+            Log("Modern look not available (%lu)", GetLastError());
+    }
+
+    ~ModernLook() {
+        if (context == INVALID_HANDLE_VALUE)
+            return;
+        DeactivateActCtx(0, cookie);
+        ReleaseActCtx(context);
+    }
+
+    ModernLook(const ModernLook&) = delete;
+    ModernLook& operator=(const ModernLook&) = delete;
+
+private:
+    HANDLE context;
     ULONG_PTR cookie = 0;
-    if (actx != INVALID_HANDLE_VALUE)
-        ActivateActCtx(actx, &cookie);
-    else
-        Log("Modern look not available (%lu)", GetLastError());
+};
+
+template <class F>
+static void LoadFunction(HMODULE dll, const char* name, F& target) {
+    target = (F)(void*)GetProcAddress(dll, name);
+}
+
+static void LoadCommonControls() {
     HMODULE cc = LoadLibraryW(L"comctl32.dll"), ux = LoadLibraryW(L"uxtheme.dll");
-    auto init = (BOOL(WINAPI*)(const INITCOMMONCONTROLSEX*))(void*)GetProcAddress(cc, "InitCommonControlsEx");
-    g_comctl.setSubclass = (decltype(g_comctl.setSubclass))(void*)GetProcAddress(cc, "SetWindowSubclass");
-    g_comctl.removeSubclass = (decltype(g_comctl.removeSubclass))(void*)GetProcAddress(cc, "RemoveWindowSubclass");
-    g_comctl.defSubclassProc = (decltype(g_comctl.defSubclassProc))(void*)GetProcAddress(cc, "DefSubclassProc");
+    BOOL(WINAPI * init)(const INITCOMMONCONTROLSEX*);
+    LoadFunction(cc, "InitCommonControlsEx", init);
+    LoadFunction(cc, "SetWindowSubclass", g_comctl.setSubclass);
+    LoadFunction(cc, "RemoveWindowSubclass", g_comctl.removeSubclass);
+    LoadFunction(cc, "DefSubclassProc", g_comctl.defSubclassProc);
     if (ux)
-        g_comctl.setTheme = (decltype(g_comctl.setTheme))(void*)GetProcAddress(ux, "SetWindowTheme");
+        LoadFunction(ux, "SetWindowTheme", g_comctl.setTheme);
     INITCOMMONCONTROLSEX ic{sizeof(ic), ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES};
     if (init)
         init(&ic);
-    {
-        HDC dc = GetDC(nullptr);
-        g_theme.dpi = GetDeviceCaps(dc, LOGPIXELSY);
-        ReleaseDC(nullptr, dc);
-    }
-    NONCLIENTMETRICSW ncm{};
-    ncm.cbSize = sizeof(ncm);
-    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0);
-    LOGFONTW lf = ncm.lfMessageFont;
-    g_theme.font = CreateFontIndirectW(&lf);
-    lf.lfWeight = FW_SEMIBOLD;
-    g_theme.boldFont = CreateFontIndirectW(&lf);
-    lf.lfHeight = lf.lfHeight * 5 / 4;
-    g_theme.sectionFont = CreateFontIndirectW(&lf);
-    lf.lfHeight = ncm.lfMessageFont.lfHeight * 2;
-    g_theme.titleFont = CreateFontIndirectW(&lf);
-    g_theme.backgroundBrush = CreateSolidBrush(C_BG);
-    g_theme.cardBrush = CreateSolidBrush(C_CARD);
-    g_theme.noticeBrush = CreateSolidBrush(C_NOTICE);
+}
 
+static void RegisterWindowClass(const wchar_t* name, WNDPROC proc, HBRUSH background) {
     WNDCLASSW wc{};
-    wc.lpfnWndProc = TrainerProc;
+    wc.lpfnWndProc = proc;
     wc.hInstance = g_app.instance;
-    wc.lpszClassName = L"SMTrainerWnd";
+    wc.lpszClassName = name;
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-    wc.hbrBackground = g_theme.backgroundBrush;
+    wc.hbrBackground = background;
     RegisterClassW(&wc);
-    WNDCLASSW pc{};
-    pc.lpfnWndProc = PanelProc;
-    pc.hInstance = g_app.instance;
-    pc.lpszClassName = L"SMTrainerPanel";
-    pc.hCursor = wc.hCursor;
-    RegisterClassW(&pc);
-    int w = S(1360), ht = S(1050);
-    w = std::max(IniInt(L"WindowW", w), S(840));
-    ht = std::max(IniInt(L"WindowH", ht), S(480));
+}
+
+// Size and position from the last time, never larger than the screen, and all of it visible
+static RECT WindowPlace() {
+    int &x = g_app.loader->winX, &y = g_app.loader->winY;
+    int w = std::max(IniInt(L"WindowW", S(1360)), S(MIN_WIDTH));
+    int ht = std::max(IniInt(L"WindowH", S(1050)), S(MIN_HEIGHT));
     if (!IniStr(L"WindowX").empty()) {  // last position, unless that screen is gone
-        int x = IniInt(L"WindowX", 80), y = IniInt(L"WindowY", 80);
-        RECT bar{x, y, x + w, y + 40};
+        int lastX = IniInt(L"WindowX", 80), lastY = IniInt(L"WindowY", 80);
+        RECT bar{lastX, lastY, lastX + w, lastY + 40};
         if (MonitorFromRect(&bar, MONITOR_DEFAULTTONULL)) {
-            g_app.loader->winX = x;
-            g_app.loader->winY = y;
+            x = lastX;
+            y = lastY;
         }
     }
-    RECT at{g_app.loader->winX, g_app.loader->winY, g_app.loader->winX + w, g_app.loader->winY + ht};
+    RECT at{x, y, x + w, y + ht};
     MONITORINFO mi{};
     mi.cbSize = sizeof(mi);
-    if (GetMonitorInfoW(MonitorFromRect(&at, MONITOR_DEFAULTTONEAREST),
-                        &mi)) {  // never larger than the screen, and all of it visible
+    if (GetMonitorInfoW(MonitorFromRect(&at, MONITOR_DEFAULTTONEAREST), &mi)) {
         RECT& a = mi.rcWork;
         w = std::min(w, (int)(a.right - a.left));
         ht = std::min(ht, (int)(a.bottom - a.top));
-        g_app.loader->winX = std::max((int)a.left, std::min((int)g_app.loader->winX, (int)a.right - w));
-        g_app.loader->winY = std::max((int)a.top, std::min((int)g_app.loader->winY, (int)a.bottom - ht));
+        x = std::max((int)a.left, std::min(x, (int)a.right - w));
+        y = std::max((int)a.top, std::min(y, (int)a.bottom - ht));
     }
+    return {x, y, x + w, y + ht};
+}
+
+DWORD WINAPI UiThread(LPVOID ready) {
+    ModernLook look;
+    LoadCommonControls();
+    CreateTheme();
+    RegisterWindowClass(WINDOW_CLASS, TrainerProc, g_theme.backgroundBrush);
+    RegisterWindowClass(PANEL_CLASS, PanelProc, nullptr);
+    RECT r = WindowPlace();
     HWND wnd =
-        CreateWindowExW(0, L"SMTrainerWnd", L"Survival Machine Trainer", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-                        g_app.loader->winX, g_app.loader->winY, w, ht, nullptr, nullptr, g_app.instance, nullptr);
+        CreateWindowExW(0, WINDOW_CLASS, L"Survival Machine Trainer", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, r.left,
+                        r.top, r.right - r.left, r.bottom - r.top, nullptr, nullptr, g_app.instance, nullptr);
     ShowWindow(wnd, SW_SHOW);
     SetForegroundWindow(wnd);
     SetEvent((HANDLE)ready);
@@ -439,15 +323,8 @@ DWORD WINAPI UiThread(LPVOID ready) {
             DispatchMessageW(&m);
         }
     }
-    UnregisterClassW(L"SMTrainerWnd", g_app.instance);
-    UnregisterClassW(L"SMTrainerPanel", g_app.instance);
-    for (HGDIOBJ o :
-         {(HGDIOBJ)g_theme.font, (HGDIOBJ)g_theme.boldFont, (HGDIOBJ)g_theme.sectionFont, (HGDIOBJ)g_theme.titleFont,
-          (HGDIOBJ)g_theme.backgroundBrush, (HGDIOBJ)g_theme.cardBrush, (HGDIOBJ)g_theme.noticeBrush})
-        DeleteObject(o);
-    if (actx != INVALID_HANDLE_VALUE) {
-        DeactivateActCtx(0, cookie);
-        ReleaseActCtx(actx);
-    }
+    UnregisterClassW(WINDOW_CLASS, g_app.instance);
+    UnregisterClassW(PANEL_CLASS, g_app.instance);
+    DeleteTheme();
     return 0;
 }
