@@ -80,11 +80,13 @@ static bool LoadInto(HANDLE proc, const std::wstring& dll) {
         th.reset(CreateRemoteThread(proc, nullptr, 0, loadLib, remote, 0, nullptr));
     }
     DWORD code = 0;
+    bool finished = true;
     if (th) {
-        WaitForSingleObject(th.get(), 15000);
+        finished = WaitForSingleObject(th.get(), 15000) == WAIT_OBJECT_0;
         GetExitCodeThread(th.get(), &code);
     }
-    VirtualFreeEx(proc, remote, 0, MEM_RELEASE);
+    if (finished)  // otherwise the thread may still read the path
+        VirtualFreeEx(proc, remote, 0, MEM_RELEASE);
     return code != 0;
 }
 
