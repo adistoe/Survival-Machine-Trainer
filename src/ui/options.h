@@ -32,6 +32,7 @@ struct OptionState {
 
 extern OptionState g_optionState;
 
+const Option& FindOption(int id);
 bool HostOnly(int id);
 
 // Values in use: what only the host can change stays off for others, but keeps its setting.

@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <iterator>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -42,6 +43,10 @@ Option g_options[OPTIONS] = {
 };
 
 OptionState g_optionState;
+
+const Option& FindOption(int id) {
+    return *std::find_if(std::begin(g_options), std::end(g_options), [=](const Option& o) { return o.id == id; });
+}
 
 bool HostOnly(int id) {
     switch (id) {
