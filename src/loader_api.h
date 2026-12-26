@@ -13,10 +13,10 @@ struct LoaderApi {
     // Asks the loader to unload the editor and load the current SMTrainerCore.dll again.
     void (*RequestReload)();
     HWND gameWnd;
-    wchar_t dir[MAX_PATH];   // folder containing SMTrainer.exe / core / log, with trailing '\'
-    int winX, winY;          // window position, kept across reloads
+    wchar_t dir[MAX_PATH];  // folder containing SMTrainer.exe / core / log, with trailing '\'
+    int winX, winY;         // window position, kept across reloads
 };
 
 // Exports of the core DLL
-typedef bool (*CoreStart_t)(LoaderApi* api);   // starts the editor (own UI thread)
-typedef bool (*CoreStop_t)();                  // closes the window; false = editor hangs, do not unload
+typedef bool (*CoreStart_t)(LoaderApi* api);  // starts the editor (own UI thread)
+typedef bool (*CoreStop_t)();                 // closes the window; false = editor hangs, do not unload
