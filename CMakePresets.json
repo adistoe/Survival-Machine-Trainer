@@ -20,11 +20,19 @@
     {
       "name": "debug",
       "inherits": "base",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "SMT_BUILD_DEMO": "ON" }
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "SMT_BUILD_DEMO": "ON", "SMT_BUILD_TESTS": "ON" }
     }
   ],
   "buildPresets": [
     { "name": "release", "configurePreset": "release" },
     { "name": "debug", "configurePreset": "debug" }
+  ],
+  "testPresets": [
+    {
+      "name": "debug",
+      "configurePreset": "debug",
+      "output": { "outputOnFailure": true },
+      "execution": { "jobs": 6 }
+    }
   ]
 }

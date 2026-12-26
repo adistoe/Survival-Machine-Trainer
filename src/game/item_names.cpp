@@ -13,7 +13,7 @@
 #include "unity/il2cpp_api.h"
 #include "unity/scene.h"
 
-static std::wstring Prettify(const std::wstring& id) {
+std::wstring Prettify(const std::wstring& id) {
     std::wstring out;
     for (wchar_t ch : id) {
         wchar_t c = (ch == L'_') ? L' ' : ch;
@@ -28,7 +28,7 @@ static std::wstring Prettify(const std::wstring& id) {
 
 NameTables g_nameTables;
 
-static std::wstring NormKey(const std::wstring& s) {
+std::wstring NormKey(const std::wstring& s) {
     std::wstring o;
     for (wchar_t c : s)
         if (iswalnum(c))
@@ -99,10 +99,7 @@ static void BuildTableNames(const std::string& wanted) {
     Log("Tables: %zu texts indexed for locale \"%s\"", g_nameTables.all.size(), wanted.c_str());
 }
 
-static std::wstring TableName(const std::wstring& id) {
-    std::string wanted = g_language.choice == 1 ? "de" : g_language.choice == 2 ? "en" : GameLocaleCode();
-    if (!g_nameTables.tried || wanted != g_nameTables.locale)
-        BuildTableNames(wanted);
+std::wstring LookUpName(const std::wstring& id) {
     if (g_nameTables.all.empty())
         return L"";
     std::wstring n = NormKey(id);
@@ -140,6 +137,13 @@ static std::wstring TableName(const std::wstring& id) {
             return it->second;
     }
     return L"";
+}
+
+static std::wstring TableName(const std::wstring& id) {
+    std::string wanted = g_language.choice == 1 ? "de" : g_language.choice == 2 ? "en" : GameLocaleCode();
+    if (!g_nameTables.tried || wanted != g_nameTables.locale)
+        BuildTableNames(wanted);
+    return LookUpName(id);
 }
 
 std::wstring DisplayName(Il2CppObject* def) {

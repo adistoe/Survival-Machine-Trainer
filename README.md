@@ -150,6 +150,14 @@ The EXE and both DLLs are in `build/release`. The preset `debug` also builds `SM
 build/debug/SMTrainerDemo.exe <existing folder> 1354 1092 en
 ```
 
+### Tests
+
+The preset `debug` also builds the unit tests. They cover the parts that work without the game:
+
+```powershell
+ctest --preset debug
+```
+
 ### Source code
 
 | Folder | |
@@ -161,6 +169,7 @@ build/debug/SMTrainerDemo.exe <existing folder> 1354 1092 en
 | `src/lang` | Translations |
 | `src/loader` | The EXE and the DLL that load the trainer into the game |
 | `demo` | Draws the window with invented inventories for the screenshot |
+| `tests` | Unit tests |
 
 The code is formatted with `clang-format` (see `.clang-format`).
 

@@ -25,6 +25,8 @@ struct Tables {
 extern Tables g_tables;
 
 std::wstring CellText(const Table& t, int i, int col);
+// Sorts the rows by the chosen column. Items without durability always come last.
+void SortView(Table& t);
 void SetHeaders(Table& t);
 int SelRow(const Table& t);
 int SelEntry(const Table& t);

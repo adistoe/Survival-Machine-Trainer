@@ -19,5 +19,12 @@ struct NameTables {
 
 extern NameTables g_nameTables;
 
+// Makes an ID readable.
+std::wstring Prettify(const std::wstring& id);
+std::wstring NormKey(const std::wstring& s);
+
+// Name from the tables that are already indexed, empty if there is none.
+std::wstring LookUpName(const std::wstring& id);
+
 std::wstring DisplayName(Il2CppObject* def);
 void ItemNames(Il2CppObject* item, std::wstring& name, std::wstring& id);

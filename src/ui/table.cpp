@@ -40,7 +40,6 @@ std::wstring CellText(const Table& t, int i, int col) {
            L"/" + std::to_wstring((int)(s.maxDur + 0.5f)) + L")";
 }
 
-// Sorts the rows by the chosen column. Items without durability always come last.
 static double SortNumber(const Table& t, int i, int col) {
     if (&t == &g_tables.inventories && col == 2)
         return g_data.collections[i].count;
@@ -53,7 +52,7 @@ static double SortNumber(const Table& t, int i, int col) {
     return 0;
 }
 
-static void SortView(Table& t) {
+void SortView(Table& t) {
     if (t.sort < 0)
         return;
 

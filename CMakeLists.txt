@@ -6,6 +6,7 @@ if(NOT MINGW)
 endif()
 
 option(SMT_BUILD_DEMO "Build the screenshot demo" OFF)
+option(SMT_BUILD_TESTS "Build the unit tests" OFF)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -83,4 +84,23 @@ if(SMT_BUILD_DEMO)
     $<$<COMPILE_LANGUAGE:CXX>:SHELL:-include ${CMAKE_SOURCE_DIR}/demo/offscreen.h>)
   target_link_options(SMTrainerDemo PRIVATE -municode)
   target_link_libraries(SMTrainerDemo PRIVATE user32 gdi32)
+endif()
+
+if(SMT_BUILD_TESTS)
+  enable_testing()
+  set(TEST_SOURCES
+    tests/main.cpp
+    tests/fields_test.cpp
+    tests/lang_test.cpp
+    tests/names_test.cpp
+    tests/options_test.cpp
+    tests/settings_test.cpp
+    tests/tables_test.cpp
+    tests/text_test.cpp
+    tests/unity_test.cpp)
+  add_executable(SMTrainerTests ${TEST_SOURCES} $<TARGET_OBJECTS:SMTrainerCore>)
+  target_link_libraries(SMTrainerTests PRIVATE user32 gdi32)
+  foreach(group fields lang names options settings tables text unity)
+    add_test(NAME ${group} COMMAND SMTrainerTests ${group})
+  endforeach()
 endif()
