@@ -4,6 +4,7 @@
 #include <commctrl.h>
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 
 #include "core/app.h"
@@ -39,7 +40,7 @@ static void SaveWindow() {
     for (Table* t : {&g_tables.inventories, &g_tables.items, &g_tables.catalog}) {
         ReadColumns(*t);
         for (size_t i = 0; i < t->share.size(); i++)
-            IniSet(std::wstring(t->key) + L"Column" + std::to_wstring(i), (int)(t->share[i] * 1000 + 0.5));
+            IniSet(std::wstring(t->key) + L"Column" + std::to_wstring(i), (int)std::lround(t->share[i] * 1000));
     }
     RECT r;
     if (IsIconic(g_window.main) || IsZoomed(g_window.main) || !GetWindowRect(g_window.main, &r))

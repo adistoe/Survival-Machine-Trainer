@@ -129,7 +129,7 @@ static bool SavePicture(const std::wstring& path) {
     BITMAPFILEHEADER h{0x4D42, (DWORD)(54 + c.right * c.bottom * 4), 0, 0, 54};
     fwrite(&h, 14, 1, f);
     fwrite(&bi.bmiHeader, 40, 1, f);
-    fwrite(bits, 4, c.right * c.bottom, f);
+    fwrite(bits, 4, (size_t)c.right * c.bottom, f);
     fclose(f);
     wprintf(L"%ls: %ld x %ld\n", path.c_str(), c.right, c.bottom);
     return true;

@@ -68,7 +68,7 @@ static void LogAttributes(Il2CppObject* item, const char* label) {
             AttrNumber(v, f)
                 ? std::to_string(f)
                 : (v ? "<" + std::string(il2cpp_class_get_name(il2cpp_object_get_class(v))) + ">" : "null");
-        out += n + "=" + val + "; ";
+        out.append(n).append("=").append(val).append("; ");
     }
     Log("Attributes %s: %s", label, out.c_str());
 }

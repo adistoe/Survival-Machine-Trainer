@@ -213,7 +213,7 @@ static bool IsWanted(Il2CppClass* k, const char* name, bool game, bool inventory
     if (inventorySystem)
         want = want && NameHasAny(name, {"Inventory", "ItemCollection", "ItemStack", "ItemDefinition", "Localiz",
                                          "InventorySystemManager"});
-    if (!want && strcmp(name, "InventorySystemManager"))
+    if (!want && strcmp(name, "InventorySystemManager") != 0)
         return false;
     // Nested classes inside generic definitions are generic too: skip them.
     for (Il2CppClass* o = k; o; o = il2cpp_class_get_declaring_type(o))

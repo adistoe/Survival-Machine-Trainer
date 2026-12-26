@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "core/app.h"
@@ -182,7 +183,7 @@ Il2CppObject* CallByName(Il2CppObject* obj, const char* name, std::vector<void*>
         g_lastError = std::string("missing method: ") + name + " on " + ClassName(il2cpp_object_get_class(obj));
         return nullptr;
     }
-    return Call(m, obj, args, ok);
+    return Call(m, obj, std::move(args), ok);
 }
 
 int UnboxInt(Il2CppObject* boxed, int def) {

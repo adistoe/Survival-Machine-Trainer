@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "core/app.h"
@@ -38,7 +39,7 @@ bool InitApi(std::string& err) {
     }
     g_classes.ready = true;
     auto has = [](Il2CppClass* k, const char* n, std::vector<const char*> p) {
-        return k && FindMethodPrefix(k, n, p) ? "yes" : "NO";
+        return k && FindMethodPrefix(k, n, std::move(p)) ? "yes" : "NO";
     };
     Log("Methods: AddItem=%s RemoveItem=%s GetAllItemStacks=%s CreateItem=%s ItemInfo(Item,Int32)=%s ItemInfo(Int32,Item)=%s FindObjectsByType=%s",
         has(g_classes.itemCollection, "AddItem", {"ItemInfo"}),

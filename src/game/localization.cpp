@@ -94,7 +94,7 @@ static std::wstring AttributeValue(Il2CppObject* def, const std::wstring& attr) 
             while (const MethodInfo* m = il2cpp_class_get_methods(c, &it))
                 if (il2cpp_method_get_param_count(m) == 0) {
                     ms += il2cpp_method_get_name(m);
-                    ms += " ";
+                    ms += ' ';
                 }
         }
         Log("Localization: attribute value not readable (%s). Methods: %s",

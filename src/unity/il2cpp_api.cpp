@@ -15,7 +15,7 @@ bool il2cpp_load_api(HMODULE ga, char* missing, size_t len) {
     missing[0] = 0;
 #define IL2CPP_LOAD(ret, name, args)                                                                                   \
     name = (name##_t)GetProcAddress(ga, #name);                                                                        \
-    if (!name) {                                                                                                       \
+    if (!(name)) {                                                                                                     \
         ok = false;                                                                                                    \
         strncat(missing, #name " ", len - strlen(missing) - 1);                                                        \
     }

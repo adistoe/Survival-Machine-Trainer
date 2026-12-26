@@ -57,11 +57,13 @@ typedef void Il2CppArray;
     X(int, il2cpp_type_get_type, (const Il2CppType*))                                                                  \
     X(Il2CppObject*, il2cpp_object_new, (Il2CppClass*))
 
+// NOLINTBEGIN(bugprone-macro-parentheses): types and parameter lists cannot be in parentheses
 #define IL2CPP_DECL(ret, name, args)                                                                                   \
     typedef ret(*name##_t) args;                                                                                       \
     extern name##_t name;
 IL2CPP_FUNCS(IL2CPP_DECL)
 #undef IL2CPP_DECL
+// NOLINTEND(bugprone-macro-parentheses)
 
 // Functions the trainer can do without, null if the game does not have them
 struct OptionalIl2Cpp {

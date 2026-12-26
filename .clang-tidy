@@ -1,0 +1,20 @@
+# Bugs and needless copies. Left out are checks that only object to style, or to what a trainer has to do with memory.
+Checks: >
+  -*,
+  bugprone-*,
+  clang-analyzer-*,
+  misc-unused-*,
+  performance-*,
+  -bugprone-assignment-in-if-condition,
+  -bugprone-casting-through-void,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-multi-level-implicit-pointer-conversion,
+  -bugprone-narrowing-conversions,
+  -bugprone-signed-bitwise,
+  -bugprone-switch-missing-default-case,
+  -bugprone-throwing-static-initialization,
+  -bugprone-unhandled-code-paths,
+  -performance-enum-size,
+  -performance-no-int-to-ptr
+WarningsAsErrors: '*'
+HeaderFilterRegex: '(src|demo|tests)[\\/]'

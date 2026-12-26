@@ -104,3 +104,29 @@ if(SMT_BUILD_TESTS)
     add_test(NAME ${group} COMMAND SMTrainerTests ${group})
   endforeach()
 endif()
+
+# Target "tidy": static analysis with clang-tidy. Clang needs the headers of MinGW.
+find_program(CLANG_TIDY clang-tidy HINTS "$ENV{ProgramFiles}/LLVM/bin")
+if(CLANG_TIDY)
+  cmake_path(GET CMAKE_CXX_COMPILER PARENT_PATH MINGW_DIR)
+  cmake_path(GET MINGW_DIR PARENT_PATH MINGW_DIR)
+  set(TIDY_SOURCES ${CORE_SOURCES} src/loader/loader.cpp src/loader/injector.cpp)
+  list(REMOVE_ITEM TIDY_SOURCES res/core.rc)
+  if(SMT_BUILD_DEMO)
+    list(APPEND TIDY_SOURCES demo/demo.cpp)
+  endif()
+  if(SMT_BUILD_TESTS)
+    list(APPEND TIDY_SOURCES ${TEST_SOURCES})
+  endif()
+  set(TIDY_RUNS)
+  foreach(source ${TIDY_SOURCES})
+    # The output is never created, so each run checks every file.
+    add_custom_command(OUTPUT tidy/${source}
+      COMMAND ${CLANG_TIDY} -p ${CMAKE_BINARY_DIR} --quiet --extra-arg=--target=x86_64-w64-mingw32
+              --extra-arg=--sysroot=${MINGW_DIR} ${CMAKE_SOURCE_DIR}/${source}
+      COMMENT "Checking ${source}")
+    set_source_files_properties(${CMAKE_BINARY_DIR}/tidy/${source} PROPERTIES SYMBOLIC TRUE)
+    list(APPEND TIDY_RUNS tidy/${source})
+  endforeach()
+  add_custom_target(tidy DEPENDS ${TIDY_RUNS})
+endif()

@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "unity/il2cpp_api.h"
@@ -54,7 +55,7 @@ struct Held {
                 if (o)
                     fresh.push_back(g_il2cpp.handleNew(o, false));
         Clear();
-        handles = fresh;
+        handles = std::move(fresh);
         objects = list;
         at = GetTickCount() | 1;
     }

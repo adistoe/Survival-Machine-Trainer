@@ -4,6 +4,7 @@
 #include <commctrl.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <string>
 #include <vector>
@@ -35,9 +36,9 @@ std::wstring CellText(const Table& t, int i, int col) {
     if (s.dur < 0)
         return L"";
     if (s.maxDur <= 0)
-        return std::to_wstring((int)(s.dur + 0.5f));
-    return std::to_wstring((int)(s.dur / s.maxDur * 100.0f + 0.5f)) + L" %  (" + std::to_wstring((int)(s.dur + 0.5f)) +
-           L"/" + std::to_wstring((int)(s.maxDur + 0.5f)) + L")";
+        return std::to_wstring(std::lround(s.dur));
+    return std::to_wstring(std::lround(s.dur / s.maxDur * 100)) + L" %  (" + std::to_wstring(std::lround(s.dur)) +
+           L"/" + std::to_wstring(std::lround(s.maxDur)) + L")";
 }
 
 static double SortNumber(const Table& t, int i, int col) {
@@ -63,6 +64,7 @@ void SortView(Table& t) {
     };
 
     std::vector<Key> keys;
+    keys.reserve(t.view.size());
     bool dur = &t == &g_tables.items && t.sort == 3, number = dur || (&t != &g_tables.catalog && t.sort == 2);
     for (int i : t.view)
         keys.push_back({SortNumber(t, i, t.sort), number ? L"" : CellText(t, i, t.sort), i});
@@ -84,7 +86,7 @@ void SetHeaders(Table& t) {
     for (int i = 0; i < (int)t.titles.size(); i++) {
         std::wstring s = T(t.titles[i]);
         if (i == t.sort)
-            s = (t.down ? L"\u2193 " : L"\u2191 ") + s;
+            s.insert(0, t.down ? L"\u2193 " : L"\u2191 ");
         LVCOLUMNW c{};
         c.mask = LVCF_TEXT;
         c.pszText = (LPWSTR)s.c_str();
