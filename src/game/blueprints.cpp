@@ -12,6 +12,98 @@
 #include "unity/il2cpp_api.h"
 #include "unity/scene.h"
 
+// Asks the game about a recipe; fallback is the answer if it does not reply.
+static bool Ask(Il2CppObject* research, const char* question, Il2CppObject* recipe, bool fallback) {
+    bool ok;
+    Il2CppObject* r = CallByName(research, question, {recipe}, &ok);
+    return ok && r ? *(bool*)il2cpp_object_unbox(r) : fallback;
+}
+
+struct UnlockResult {
+    std::vector<Il2CppObject*> recipes;  // all that can be unlocked
+    int before = 0;
+    int added = 0;
+    bool failed = false;
+};
+
+static UnlockResult UnlockAll(Il2CppObject* research, const std::vector<Il2CppObject*>& all) {
+    const int CAPACITY = 2000;  // of the shared list
+    UnlockResult res;
+    res.before = UnboxInt(CallByName(CallByName(research, "GetSaveData"), "get_Count"), CAPACITY);
+    for (Il2CppObject* r : all) {
+        if (!UnboxInt(CallByName(r, "get_ID")) || Ask(research, "IsBasic", r, true))
+            continue;
+        res.recipes.push_back(r);
+        if (res.failed || Ask(research, "IsRecipeUnlocked", r, true))
+            continue;
+        bool ok = false;
+        if (res.before + res.added < CAPACITY)
+            CallByName(research, "UnlockDebug", {r}, &ok);
+        if (ok && Ask(research, "IsRecipeUnlocked", r, false))
+            res.added++;
+        else
+            res.failed = true;
+    }
+    return res;
+}
+
+static std::vector<Il2CppObject*> RunningQuests(const char* className) {
+    std::vector<Il2CppObject*> out;
+    Il2CppClass* q = FindClass("", className);
+    const MethodInfo* all =
+        q && g_classes.resources ? FindMethod(g_classes.resources, "FindObjectsOfTypeAll", 1, {"Type"}) : nullptr;
+    if (all)
+        for (Il2CppObject* o : ListItems(Call(all, nullptr, {TypeObject(q)}))) {
+            int* state = (int*)FieldPtr(o, "_subtaskState");
+            if (state && (*state == 1 || *state == 2))
+                out.push_back(o);  // active or visible
+        }
+    return out;
+}
+
+static bool IsInCategory(Il2CppObject* recipe, Il2CppObject* category) {
+    Il2CppObject* c = CallByName(recipe, "get_Category");
+    if (!c || c == category)
+        return c != nullptr;
+    const std::vector<Il2CppObject*> parents = ListItems(CallByName(c, "get_Parents"));
+    return std::find(parents.begin(), parents.end(), category) != parents.end();
+}
+
+// Does a quest that searches for something accept this recipe?
+static bool Fits(Il2CppObject* quest, int searchFor, Il2CppObject* recipe) {
+    switch (searchFor) {
+    case 2:  // any blueprint
+        return true;
+    case 3:
+        return recipe == FieldObj(quest, "craftingRecipe");
+    case 4:
+        return IsInCategory(recipe, FieldObj(quest, "craftingCategory"));
+    }
+    return false;
+}
+
+// Recipes that running quests wait for
+static std::set<Il2CppObject*> QuestRecipes(Il2CppObject* research, const std::vector<Il2CppObject*>& recipes) {
+    std::set<Il2CppObject*> out;
+    for (Il2CppObject* q : RunningQuests("SubTaskFindOrCreateUnlocker")) {
+        Il2CppObject* r = FieldObj(q, "itemRecipe");
+        if (r && std::find(recipes.begin(), recipes.end(), r) != recipes.end() &&
+            Ask(research, "IsRecipeUnlocked", r, false))
+            out.insert(r);
+    }
+    for (Il2CppObject* q : RunningQuests("SubTaskFindData")) {
+        int* what = (int*)FieldPtr(q, "searchFor");
+        if (!what || *what < 2)
+            continue;  // places
+        for (Il2CppObject* r : recipes)
+            if (Fits(q, *what, r) && Ask(research, "IsRecipeUnlocked", r, false)) {
+                out.insert(r);
+                break;
+            }
+    }
+    return out;
+}
+
 std::wstring MT_UnlockBlueprints() {
     std::string err;
     if (!InitApi(err))
@@ -28,85 +120,21 @@ std::wstring MT_UnlockBlueprints() {
     if (!BoolCall(research, "get_HasStateAuthority"))
         return T(L"Only the host can unlock blueprints.");
 
-    auto is = [&](const char* name, Il2CppObject* recipe, bool def) {
-        bool ok;
-        Il2CppObject* r = CallByName(research, name, {recipe}, &ok);
-        return ok && r ? *(bool*)il2cpp_object_unbox(r) : def;
-    };
-    const int CAPACITY = 2000;  // of the shared list
-    int used = UnboxInt(CallByName(CallByName(research, "GetSaveData"), "get_Count"), CAPACITY), added = 0;
-    std::vector<Il2CppObject*> recipes;
-    bool failed = false;
-    for (Il2CppObject* r : ListItems(Call(get, nullptr, {}))) {
-        if (!UnboxInt(CallByName(r, "get_ID")) || is("IsBasic", r, true))
-            continue;
-        recipes.push_back(r);
-        if (failed || is("IsRecipeUnlocked", r, true))
-            continue;
-        bool ok = false;
-        if (used + added < CAPACITY)
-            CallByName(research, "UnlockDebug", {r}, &ok);
-        if (ok && is("IsRecipeUnlocked", r, false))
-            added++;
-        else
-            failed = true;
-    }
-    if (recipes.empty())
+    const UnlockResult res = UnlockAll(research, ListItems(Call(get, nullptr, {})));
+    if (res.recipes.empty())
         return T(L"No blueprints found. Load a save first.");
 
     // Quests that are already running only react to the message
-    std::set<Il2CppObject*> tell;
-    auto running = [](const char* name) {
-        std::vector<Il2CppObject*> out;
-        Il2CppClass* q = FindClass("", name);
-        const MethodInfo* m =
-            q && g_classes.resources ? FindMethod(g_classes.resources, "FindObjectsOfTypeAll", 1, {"Type"}) : nullptr;
-        if (m)
-            for (Il2CppObject* o : ListItems(Call(m, nullptr, {TypeObject(q)}))) {
-                int* state = (int*)FieldPtr(o, "_subtaskState");
-                if (state && (*state == 1 || *state == 2))
-                    out.push_back(o);  // active or visible
-            }
-        return out;
-    };
-    auto known = [&](Il2CppObject* r) {
-        return r && std::find(recipes.begin(), recipes.end(), r) != recipes.end() && is("IsRecipeUnlocked", r, false);
-    };
-    for (Il2CppObject* q : running("SubTaskFindOrCreateUnlocker"))
-        if (Il2CppObject* r = FieldObj(q, "itemRecipe"))
-            if (known(r))
-                tell.insert(r);
-    for (Il2CppObject* q : running("SubTaskFindData")) {
-        int* what = (int*)FieldPtr(q, "searchFor");
-        if (!what || *what < 2)
-            continue;  // places
-        Il2CppObject *recipe = FieldObj(q, "craftingRecipe"), *category = FieldObj(q, "craftingCategory");
-        for (Il2CppObject* r : recipes) {
-            bool fits = *what == 2;  // any blueprint
-            if (*what == 3)
-                fits = r == recipe;
-            if (*what == 4) {
-                Il2CppObject* c = CallByName(r, "get_Category");
-                fits = c && c == category;
-                if (c && !fits)
-                    for (Il2CppObject* p : ListItems(CallByName(c, "get_Parents")))
-                        fits |= p == category;
-            }
-            if (fits && known(r)) {
-                tell.insert(r);
-                break;
-            }
-        }
-    }
+    const std::set<Il2CppObject*> tell = QuestRecipes(research, res.recipes);
     for (Il2CppObject* r : tell) {
         int id = UnboxInt(CallByName(r, "get_ID"));
         bool randomized = false;
         CallByName(research, "NotifyOfUnlockedRecipeRPC", {&id, &randomized});
     }
-    Log("Blueprints: %d recipes, %d unlocked before, %d added, %d quests informed%s", (int)recipes.size(), used, added,
-        (int)tell.size(), failed ? ", stopped" : "");
-    if (failed)
-        return std::to_wstring(added) + T(L" blueprints unlocked, then the game refused (see SMTrainer.log).");
-    return added ? std::to_wstring(added) + T(L" blueprints unlocked for all players.")
-                 : T(L"All blueprints are already unlocked.");
+    Log("Blueprints: %d recipes, %d unlocked before, %d added, %d quests informed%s", (int)res.recipes.size(),
+        res.before, res.added, (int)tell.size(), res.failed ? ", stopped" : "");
+    if (res.failed)
+        return std::to_wstring(res.added) + T(L" blueprints unlocked, then the game refused (see SMTrainer.log).");
+    return res.added ? std::to_wstring(res.added) + T(L" blueprints unlocked for all players.")
+                     : T(L"All blueprints are already unlocked.");
 }
