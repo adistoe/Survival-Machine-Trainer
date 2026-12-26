@@ -174,6 +174,7 @@ cmake --build --preset debug --target tidy -- -k 0
 | `src/unity` | Access to the classes and objects of the game through IL2CPP |
 | `src/lang` | Translations |
 | `src/loader` | The EXE and the DLL that load the trainer into the game |
+| `src/win` | Owners that release Windows resources on their own |
 | `demo` | Draws the window with invented inventories for the screenshot |
 | `tests` | Unit tests |
 

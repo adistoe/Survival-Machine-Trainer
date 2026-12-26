@@ -4,6 +4,8 @@
 
 #include <initializer_list>
 
+#include "win/gdi.h"
+
 Theme g_theme;
 
 int S(int v) {
@@ -11,9 +13,7 @@ int S(int v) {
 }
 
 void CreateTheme() {
-    HDC dc = GetDC(nullptr);
-    g_theme.dpi = GetDeviceCaps(dc, LOGPIXELSY);
-    ReleaseDC(nullptr, dc);
+    g_theme.dpi = GetDeviceCaps(win::WindowDc(nullptr).get(), LOGPIXELSY);
     NONCLIENTMETRICSW ncm{};
     ncm.cbSize = sizeof(ncm);
     SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0);

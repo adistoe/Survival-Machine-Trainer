@@ -18,3 +18,5 @@ Checks: >
   -performance-no-int-to-ptr
 WarningsAsErrors: '*'
 HeaderFilterRegex: '(src|demo|tests)[\\/]'
+CheckOptions:
+  bugprone-unused-return-value.AllowCastToVoid: true

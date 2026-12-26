@@ -11,18 +11,19 @@
 #include "ui/layout.h"
 #include "ui/options.h"
 #include "ui/theme.h"
+#include "win/gdi.h"
 
 void PaintPanel(HWND h, HDC dc) {
     RECT r;
     GetClientRect(h, &r);
     FillRect(dc, &r, h == g_window.bar ? g_theme.cardBrush : g_theme.backgroundBrush);
-    HPEN line = CreatePen(PS_SOLID, 1, C_LINE);
-    HGDIOBJ op = SelectObject(dc, line);
+    win::Pen line(CreatePen(PS_SOLID, 1, C_LINE));
+    win::Selected pen(dc, line.get());
     if (h == g_window.bar) {
         MoveToEx(dc, 0, 0, nullptr);
         LineTo(dc, r.right, 0);
     } else {
-        HGDIOBJ ob = SelectObject(dc, g_theme.cardBrush);
+        win::Selected brush(dc, g_theme.cardBrush);
         for (auto& c : g_layout.cards) {
             SelectObject(dc, c.notice ? g_theme.noticeBrush : g_theme.cardBrush);
             RoundRect(dc, c.r.left, c.r.top, c.r.right, c.r.bottom, S(14), S(14));
@@ -35,10 +36,7 @@ void PaintPanel(HWND h, HDC dc) {
                 LineTo(dc, c.line, c.lineEnd);
             }
         }
-        SelectObject(dc, ob);
     }
-    SelectObject(dc, op);
-    DeleteObject(line);
 }
 
 LRESULT CALLBACK ButtonProc(HWND h, UINT m, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR) {
@@ -75,23 +73,16 @@ static std::wstring SectionSummary(int k) {
 }
 
 static void FillShape(HDC dc, COLORREF fill, COLORREF border, const std::function<void()>& draw) {
-    HBRUSH brush = CreateSolidBrush(fill);
-    HPEN pen = CreatePen(PS_SOLID, 1, border);
-    HGDIOBJ oldBrush = SelectObject(dc, brush), oldPen = SelectObject(dc, pen);
+    win::Brush b(CreateSolidBrush(fill));
+    win::Pen p(CreatePen(PS_SOLID, 1, border));
+    win::Selected brush(dc, b.get()), pen(dc, p.get());
     draw();
-    SelectObject(dc, oldBrush);
-    SelectObject(dc, oldPen);
-    DeleteObject(brush);
-    DeleteObject(pen);
 }
 
 static void DrawHighlight(HDC dc, const RECT& r, COLORREF color) {
-    HBRUSH b = CreateSolidBrush(color);
-    HGDIOBJ ob = SelectObject(dc, b), op = SelectObject(dc, GetStockObject(NULL_PEN));
+    win::Brush b(CreateSolidBrush(color));
+    win::Selected brush(dc, b.get()), pen(dc, GetStockObject(NULL_PEN));
     RoundRect(dc, r.left + S(4), r.top + S(4), r.right - S(4) + 1, r.bottom - S(4) + 1, S(10), S(10));
-    SelectObject(dc, ob);
-    SelectObject(dc, op);
-    DeleteObject(b);
 }
 
 // Points down for an open section and to the right for a folded one.

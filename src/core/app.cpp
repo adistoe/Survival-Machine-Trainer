@@ -7,11 +7,13 @@
 #include <functional>
 
 #include "loader/loader_api.h"
+#include "win/handles.h"
 
 App g_app;
 
 void Log(const char* fmt, ...) {
-    FILE* f = _wfopen(g_app.logPath, L"a");
+    win::File file(_wfopen(g_app.logPath, L"a"));
+    FILE* f = file.get();
     if (!f)
         return;
     SYSTEMTIME st;
@@ -22,7 +24,6 @@ void Log(const char* fmt, ...) {
     vfprintf(f, fmt, ap);
     va_end(ap);
     fputc('\n', f);
-    fclose(f);
 }
 
 static void RunTrampoline(void* ctx) {

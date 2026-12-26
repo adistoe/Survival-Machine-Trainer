@@ -17,6 +17,7 @@
 #include "unity/il2cpp.h"
 #include "unity/il2cpp_api.h"
 #include "unity/scene.h"
+#include "win/handles.h"
 
 // Writes the structure and state of relevant game classes to SMTrainer-Diagnostics.txt,
 // so that missing features can be implemented against the real signatures.
@@ -243,21 +244,22 @@ static void DumpImage(const Il2CppImage* img) {
     }
 }
 
-static bool OpenDiagnostics() {
+static win::File OpenDiagnostics() {
     wchar_t path[MAX_PATH];
     wcscpy(path, g_app.logPath);
     wchar_t* slash = wcsrchr(path, L'\\');
     wcscpy(slash ? slash + 1 : path, L"SMTrainer-Diagnostics.txt");
-    g_diag = _wfopen(path, L"w");
-    return g_diag != nullptr;
+    return win::File(_wfopen(path, L"w"));
 }
 
 std::wstring MT_Diagnose() {
     std::string err;
     if (!InitApi(err))
         return W(err);
-    if (!OpenDiagnostics())
+    win::File file = OpenDiagnostics();
+    if (!file)
         return T(L"Could not write the diagnostics file.");
+    g_diag = file.get();
 
     D("\n=== Runtime: machine and enemies ===");
     for (const char* cn : {"WeakPoint", "StructureHealth", "Structure", "WeakPointSystem", "EnemyController",
@@ -270,7 +272,6 @@ std::wstring MT_Diagnose() {
     for (size_t a = 0; a < count; a++)
         DumpImage(il2cpp_assembly_get_image(asms[a]));
 
-    fclose(g_diag);
     g_diag = nullptr;
     Log("Diagnostics written");
     return T(L"Diagnostics saved: SMTrainer-Diagnostics.txt (next to SMTrainerCore.dll).");

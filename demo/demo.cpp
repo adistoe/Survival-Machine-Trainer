@@ -19,6 +19,8 @@
 #include "ui/options.h"
 #include "ui/table.h"
 #include "ui/window.h"
+#include "win/gdi.h"
+#include "win/handles.h"
 
 static constexpr UINT WM_FILL = WM_APP + 77;
 static constexpr UINT RENDER_FULL_CONTENT = 2;  // PW_RENDERFULLCONTENT, missing in MinGW-w64
@@ -115,22 +117,22 @@ static LRESULT CALLBACK DemoProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 static bool SavePicture(const std::wstring& path) {
     RECT c;
     GetClientRect(g_window.main, &c);
-    HDC s = GetDC(nullptr), m = CreateCompatibleDC(s);
+    win::WindowDc s(nullptr);
+    win::MemoryDc m(CreateCompatibleDC(s.get()));
     BITMAPINFO bi{};
     bi.bmiHeader = {sizeof(BITMAPINFOHEADER), c.right, -c.bottom, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
     void* bits;
-    HBITMAP b = CreateDIBSection(s, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
-    SelectObject(m, b);
-    PrintWindow(g_window.main, m, PW_CLIENTONLY | RENDER_FULL_CONTENT);
+    win::Bitmap b(CreateDIBSection(s.get(), &bi, DIB_RGB_COLORS, &bits, nullptr, 0));
+    win::Selected bitmap(m.get(), b.get());
+    PrintWindow(g_window.main, m.get(), PW_CLIENTONLY | RENDER_FULL_CONTENT);
     GdiFlush();
-    FILE* f = _wfopen(path.c_str(), L"wb");
+    win::File f(_wfopen(path.c_str(), L"wb"));
     if (!f)
         return false;
     BITMAPFILEHEADER h{0x4D42, (DWORD)(54 + c.right * c.bottom * 4), 0, 0, 54};
-    fwrite(&h, 14, 1, f);
-    fwrite(&bi.bmiHeader, 40, 1, f);
-    fwrite(bits, 4, (size_t)c.right * c.bottom, f);
-    fclose(f);
+    fwrite(&h, 14, 1, f.get());
+    fwrite(&bi.bmiHeader, 40, 1, f.get());
+    fwrite(bits, 4, (size_t)c.right * c.bottom, f.get());
     wprintf(L"%ls: %ld x %ld\n", path.c_str(), c.right, c.bottom);
     return true;
 }
@@ -152,9 +154,9 @@ int wmain(int n, wchar_t** a) {
     FindSettings((folder + L"\\").c_str());
     g_uiDe = std::wstring(a[4]) == L"de";
 
-    HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    CreateThread(nullptr, 0, UiThread, ready, 0, nullptr);
-    if (WaitForSingleObject(ready, 10000) != WAIT_OBJECT_0)
+    win::Handle ready(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+    win::Handle thread(CreateThread(nullptr, 0, UiThread, ready.get(), 0, nullptr));
+    if (WaitForSingleObject(ready.get(), 10000) != WAIT_OBJECT_0)
         return 2;
     g_old = (WNDPROC)SetWindowLongPtrW(g_window.main, GWLP_WNDPROC, (LONG_PTR)DemoProc);
     RECT r{0, 0, _wtoi(a[2]), _wtoi(a[3])};

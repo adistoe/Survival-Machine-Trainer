@@ -3,7 +3,9 @@
 // is running ("Reload" button or starting SMTrainer.exe again).
 #include <windows.h>
 #include <cstdio>
+#include <memory>
 #include "loader/loader_api.h"
+#include "win/handles.h"
 
 static const UINT WM_TRAINER_RUN = WM_APP + 0x3A2;
 
@@ -23,7 +25,7 @@ struct MainRequest {
     void (*fn)(void*);
     void* ctx;
     volatile LONG state;
-    HANDLE done;
+    win::Handle done;
 };
 
 static LRESULT CALLBACK GameWndHook(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
@@ -32,11 +34,10 @@ static LRESULT CALLBACK GameWndHook(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (InterlockedCompareExchange(&r->state, 1, 0) == 0) {
             r->fn(r->ctx);
             InterlockedExchange(&r->state, 3);
-            SetEvent(r->done);
+            SetEvent(r->done.get());
         } else {
             // Caller gave up; we clean up.
-            CloseHandle(r->done);
-            delete r;
+            std::unique_ptr<MainRequest> abandoned(r);
         }
         return 1;
     }
@@ -44,19 +45,17 @@ static LRESULT CALLBACK GameWndHook(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 static bool RunOnMain(void (*fn)(void*), void* ctx, uint32_t timeoutMs) {
-    MainRequest* r = new MainRequest{fn, ctx, 0, CreateEventW(nullptr, TRUE, FALSE, nullptr)};
-    if (!PostMessageW(g_loader.api.gameWnd, WM_TRAINER_RUN, 0x534D, (LPARAM)r)) {
-        CloseHandle(r->done);
-        delete r;
+    std::unique_ptr<MainRequest> r(
+        new MainRequest{fn, ctx, 0, win::Handle(CreateEventW(nullptr, TRUE, FALSE, nullptr))});
+    if (!r->done || !PostMessageW(g_loader.api.gameWnd, WM_TRAINER_RUN, 0x534D, (LPARAM)r.get()))
         return false;
+    if (WaitForSingleObject(r->done.get(), timeoutMs) != WAIT_OBJECT_0) {
+        if (InterlockedCompareExchange(&r->state, 2, 0) == 0) {
+            (void)r.release();  // the hook frees it
+            return false;
+        }
+        WaitForSingleObject(r->done.get(), INFINITE);  // currently running: wait for it
     }
-    if (WaitForSingleObject(r->done, timeoutMs) != WAIT_OBJECT_0) {
-        if (InterlockedCompareExchange(&r->state, 2, 0) == 0)
-            return false;                        // the hook frees r
-        WaitForSingleObject(r->done, INFINITE);  // currently running: wait for it
-    }
-    CloseHandle(r->done);
-    delete r;
     return true;
 }
 
@@ -71,7 +70,7 @@ static void UnloadCore() {
     auto stop = (CoreStop_t)GetProcAddress(g_loader.core, "CoreStop");
     // If it does not stop, the old version stays in memory instead of risking a crash
     if (stop && stop()) {
-        FreeLibrary(g_loader.core);
+        win::Module(g_loader.core).reset();
         DeleteFileW(g_loader.corePath);
     }
     g_loader.core = nullptr;
@@ -91,17 +90,16 @@ static void LoadCore() {
                     L"SM Trainer", MB_ICONERROR | MB_TOPMOST);
         return;
     }
-    g_loader.core = LoadLibraryW(g_loader.corePath);
-    auto start = g_loader.core ? (CoreStart_t)GetProcAddress(g_loader.core, "CoreStart") : nullptr;
+    win::Module core(LoadLibraryW(g_loader.corePath));
+    auto start = core ? (CoreStart_t)GetProcAddress(core.get(), "CoreStart") : nullptr;
     if (!start || !start(&g_loader.api)) {
-        if (g_loader.core) {
-            FreeLibrary(g_loader.core);
-            g_loader.core = nullptr;
-        }
+        core.reset();
         DeleteFileW(g_loader.corePath);
         MessageBoxW(nullptr, L"The editor could not be started (antivirus? Details may be in SMTrainer.log).",
                     L"SM Trainer", MB_ICONERROR | MB_TOPMOST);
+        return;
     }
+    g_loader.core = core.release();
 }
 
 static BOOL CALLBACK FindGameWnd(HWND h, LPARAM lp) {
@@ -156,7 +154,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
         wchar_t name[64];
         swprintf(name, 64, L"Local\\SMTrainerReload_%lu", GetCurrentProcessId());
         g_loader.reloadEvent = CreateEventW(nullptr, FALSE, FALSE, name);  // auto-reset
-        CreateThread(nullptr, 0, LoaderThread, nullptr, 0, nullptr);
+        win::Handle(CreateThread(nullptr, 0, LoaderThread, nullptr, 0, nullptr));
     }
     return TRUE;
 }

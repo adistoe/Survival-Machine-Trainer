@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <string>
 #include <cwchar>
+#include "win/handles.h"
 
 static const wchar_t* const GAME_EXE = L"SurvivalMachine.exe";
 static const wchar_t* const LOADER_DLL = L"SMTrainerLoader.dll";
@@ -16,31 +17,29 @@ static void Msg(const wchar_t* text, UINT icon) {
 
 static DWORD FindProcess() {
     DWORD pid = 0;
-    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snap == INVALID_HANDLE_VALUE)
+    win::Handle snap = win::Valid(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
+    if (!snap)
         return 0;
     PROCESSENTRY32W pe{sizeof(pe)};
-    for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe))
+    for (BOOL ok = Process32FirstW(snap.get(), &pe); ok; ok = Process32NextW(snap.get(), &pe))
         if (_wcsicmp(pe.szExeFile, GAME_EXE) == 0) {
             pid = pe.th32ProcessID;
             break;
         }
-    CloseHandle(snap);
     return pid;
 }
 
 static bool HasModule(DWORD pid, const wchar_t* name) {
-    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
-    if (snap == INVALID_HANDLE_VALUE)
+    win::Handle snap = win::Valid(CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid));
+    if (!snap)
         return false;
     MODULEENTRY32W me{sizeof(me)};
     bool found = false;
-    for (BOOL ok = Module32FirstW(snap, &me); ok; ok = Module32NextW(snap, &me))
+    for (BOOL ok = Module32FirstW(snap.get(), &me); ok; ok = Module32NextW(snap.get(), &me))
         if (_wcsicmp(me.szModule, name) == 0) {
             found = true;
             break;
         }
-    CloseHandle(snap);
     return found;
 }
 
@@ -48,13 +47,12 @@ static bool HasModule(DWORD pid, const wchar_t* name) {
 static int Reload(DWORD pid) {
     wchar_t name[64];
     swprintf(name, 64, L"Local\\SMTrainerReload_%lu", pid);
-    HANDLE ev = OpenEventW(EVENT_MODIFY_STATE, FALSE, name);
+    win::Handle ev(OpenEventW(EVENT_MODIFY_STATE, FALSE, name));
     if (!ev) {
         Msg(L"The editor is loaded but not responding. Restart the game if this persists.", MB_ICONWARNING);
         return 1;
     }
-    SetEvent(ev);
-    CloseHandle(ev);
+    SetEvent(ev.get());
     return 0;
 }
 
@@ -76,16 +74,15 @@ static bool LoadInto(HANDLE proc, const std::wstring& dll) {
     void* remote = VirtualAllocEx(proc, nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!remote)
         return false;
-    HANDLE th = nullptr;
+    win::Handle th;
     if (WriteProcessMemory(proc, remote, dll.c_str(), bytes, nullptr)) {
         auto loadLib = (LPTHREAD_START_ROUTINE)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW");
-        th = CreateRemoteThread(proc, nullptr, 0, loadLib, remote, 0, nullptr);
+        th.reset(CreateRemoteThread(proc, nullptr, 0, loadLib, remote, 0, nullptr));
     }
     DWORD code = 0;
     if (th) {
-        WaitForSingleObject(th, 15000);
-        GetExitCodeThread(th, &code);
-        CloseHandle(th);
+        WaitForSingleObject(th.get(), 15000);
+        GetExitCodeThread(th.get(), &code);
     }
     VirtualFreeEx(proc, remote, 0, MEM_RELEASE);
     return code != 0;
@@ -97,16 +94,15 @@ static int Attach(DWORD pid) {
     const std::wstring loader = FindFile(LOADER_DLL);
     if (loader.empty())
         return 1;
-    HANDLE proc = OpenProcess(PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION |
-                                  PROCESS_VM_WRITE | PROCESS_VM_READ,
-                              FALSE, pid);
+    win::Handle proc(OpenProcess(PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION |
+                                     PROCESS_VM_WRITE | PROCESS_VM_READ,
+                                 FALSE, pid));
     if (!proc) {
         Msg(L"No access to the game. Is it running as administrator? Then start the trainer as administrator too.",
             MB_ICONERROR);
         return 1;
     }
-    const bool loaded = LoadInto(proc, loader);
-    CloseHandle(proc);
+    const bool loaded = LoadInto(proc.get(), loader);
     if (!loaded)
         Msg(L"The trainer could not be loaded.\nAn antivirus program may be blocking it.", MB_ICONERROR);
     return loaded ? 0 : 1;
