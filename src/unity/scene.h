@@ -33,18 +33,15 @@ void LogOnce(const std::string& s);
 
 // Game objects kept between two updates. A handle stops the garbage collector from reusing their memory,
 // and m_CachedPtr becomes null as soon as Unity destroys the object.
-extern uintptr_t (*pHandleNew)(Il2CppObject*, bool);
-extern void (*pHandleFree)(uintptr_t);
-
 struct Held {
     std::vector<Il2CppObject*> objects;
     std::vector<uintptr_t> handles;
     DWORD at = 0;
 
     void Clear() {
-        if (pHandleFree)
+        if (g_il2cpp.handleFree)
             for (uintptr_t h : handles)
-                pHandleFree(h);
+                g_il2cpp.handleFree(h);
         handles.clear();
         objects.clear();
         at = 0;
@@ -52,17 +49,17 @@ struct Held {
 
     void Set(const std::vector<Il2CppObject*>& list) {
         std::vector<uintptr_t> fresh;
-        if (pHandleNew)
+        if (g_il2cpp.handleNew)
             for (Il2CppObject* o : list)
                 if (o)
-                    fresh.push_back(pHandleNew(o, false));
+                    fresh.push_back(g_il2cpp.handleNew(o, false));
         Clear();
         handles = fresh;
         objects = list;
         at = GetTickCount() | 1;
     }
 
-    bool Old(DWORD ms) const { return !at || !pHandleNew || GetTickCount() - at >= ms; }
+    bool Old(DWORD ms) const { return !at || !g_il2cpp.handleNew || GetTickCount() - at >= ms; }
 };
 
 bool Alive(Il2CppObject* o);

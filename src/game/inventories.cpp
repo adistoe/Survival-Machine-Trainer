@@ -19,9 +19,7 @@
 #include "unity/il2cpp_api.h"
 #include "unity/scene.h"
 
-std::vector<CollEntry> g_colls;
-std::vector<StackEntry> g_stacks;
-std::vector<DefEntry> g_defs;
+InventoryData g_data;
 
 // Assigns a readable role to inventories (own inventory, other player, storage ...).
 static std::unordered_map<Il2CppObject*, std::pair<int, std::wstring>> CollectRoles() {
@@ -48,9 +46,9 @@ std::wstring MT_LoadInventories(bool quiet) {
     std::string err;
     if (!InitApi(err))
         return W(err);
-    g_colls.clear();
+    g_data.collections.clear();
     {
-        std::string code = g_lang == 1 ? "de" : g_lang == 2 ? "en" : GameLocaleCode();
+        std::string code = g_language.choice == 1 ? "de" : g_language.choice == 2 ? "en" : GameLocaleCode();
         g_uiDe = code.rfind("de", 0) == 0;
     }
     auto roles = CollectRoles();
@@ -83,8 +81,8 @@ std::wstring MT_LoadInventories(bool quiet) {
     std::sort(tmp.begin(), tmp.end(),
               [](const Tmp& a, const Tmp& b) { return a.prio != b.prio ? a.prio < b.prio : a.e.label < b.e.label; });
     for (auto& t : tmp)
-        g_colls.push_back(t.e);
-    if (g_defs.empty()) {
+        g_data.collections.push_back(t.e);
+    if (g_data.definitions.empty()) {
         // Every definition exists twice (registered + uninitialized copy).
         // We use the version registered with the InventorySystemManager.
         const MethodInfo* byId =
@@ -115,37 +113,38 @@ std::wstring MT_LoadInventories(bool quiet) {
         for (auto& kv : seen) {
             std::wstring id = UnityName(kv.second);
             if (!id.empty())
-                g_defs.push_back({kv.second, DisplayName(kv.second), id});
+                g_data.definitions.push_back({kv.second, DisplayName(kv.second), id});
         }
-        std::sort(g_defs.begin(), g_defs.end(), [](const DefEntry& a, const DefEntry& b) {
+        std::sort(g_data.definitions.begin(), g_data.definitions.end(), [](const DefEntry& a, const DefEntry& b) {
             const std::wstring& x = a.name.empty() ? a.id : a.name;
             const std::wstring& y = b.name.empty() ? b.id : b.name;
             return _wcsicmp(x.c_str(), y.c_str()) < 0;
         });
     }
     if (!quiet)
-        Log("%zu collections (%zu with role), %zu item definitions", g_colls.size(), roles.size(), g_defs.size());
-    if (g_colls.empty())
+        Log("%zu collections (%zu with role), %zu item definitions", g_data.collections.size(), roles.size(),
+            g_data.definitions.size());
+    if (g_data.collections.empty())
         return T(L"No inventories found. Load a save first, then click \u201CRefresh\u201D.");
-    return std::to_wstring(g_colls.size()) + T(L" inventories/storages and ") + std::to_wstring(g_defs.size()) +
-           T(L" item types found. \u2605 = players and storage.");
+    return std::to_wstring(g_data.collections.size()) + T(L" inventories/storages and ") +
+           std::to_wstring(g_data.definitions.size()) + T(L" item types found. \u2605 = players and storage.");
 }
 
 std::wstring MT_SetLanguage(int lang) {
-    g_lang = lang;
-    g_localeOverride = lang == 1 ? FindLocale("de") : lang == 2 ? FindLocale("en") : nullptr;
-    g_nameCache.clear();
-    g_defs.clear();
-    g_tableLocale = "\x01";  // force rebuilding the name table
+    g_language.choice = lang;
+    g_language.locale = lang == 1 ? FindLocale("de") : lang == 2 ? FindLocale("en") : nullptr;
+    g_nameTables.cache.clear();
+    g_data.definitions.clear();
+    g_nameTables.locale = "\x01";  // force rebuilding the name table
     std::wstring r = MT_LoadInventories();
-    if (g_tableNames.empty() && !g_loc.ok)
+    if (g_nameTables.all.empty() && !g_loc.ok)
         return T(
             L"No texts found for this language (it may not be loaded in the game). Names are derived from the ID.");
     return r;
 }
 
 std::wstring MT_LoadStacks(Il2CppObject* coll) {
-    g_stacks.clear();
+    g_data.stacks.clear();
     if (!StillInGame(coll))
         return T(L"This inventory no longer exists. Please click \u201CRefresh\u201D.");
     for (Il2CppObject* s : CollectionStacks(coll)) {
@@ -159,14 +158,14 @@ std::wstring MT_LoadStacks(Il2CppObject* coll) {
             e.dur = GetDur(item);
             e.maxDur = MaxDurFor(item, def);
         }
-        g_stacks.push_back(e);
+        g_data.stacks.push_back(e);
     }
-    std::sort(g_stacks.begin(), g_stacks.end(), [](const StackEntry& a, const StackEntry& b) {
+    std::sort(g_data.stacks.begin(), g_data.stacks.end(), [](const StackEntry& a, const StackEntry& b) {
         const std::wstring& x = a.name.empty() ? a.id : a.name;
         const std::wstring& y = b.name.empty() ? b.id : b.name;
         return _wcsicmp(x.c_str(), y.c_str()) < 0;
     });
-    return std::to_wstring(g_stacks.size()) + T(L" entries.");
+    return std::to_wstring(g_data.stacks.size()) + T(L" entries.");
 }
 
 std::wstring MT_SetAmount(Il2CppObject* coll, Il2CppObject* stack, int target) {
@@ -203,22 +202,20 @@ std::wstring MT_Delete(Il2CppObject* coll, Il2CppObject* stack) {
     return T(L"Deleted (") + std::to_wstring(removed) + L").";
 }
 
-std::vector<std::pair<Il2CppObject*, int>> g_found;
-
 std::wstring MT_Find(Il2CppObject* def) {
-    g_found.clear();
+    g_data.found.clear();
     int total = 0;
-    for (auto& c : g_colls) {
+    for (auto& c : g_data.collections) {
         int n = CollAmountOfDef(c.coll, def);
         if (n > 0) {
-            g_found.push_back({c.coll, n});
+            g_data.found.push_back({c.coll, n});
             total += n;
         }
     }
-    if (g_found.empty())
+    if (g_data.found.empty())
         return L"\u201C" + DisplayName(def) + T(L"\u201D is not in any loaded inventory.");
     return L"\u201C" + DisplayName(def) + T(L"\u201D found: ") + std::to_wstring(total) + T(L" pieces in ") +
-           std::to_wstring(g_found.size()) +
+           std::to_wstring(g_data.found.size()) +
            T(L" inventories (left list filtered, \u201CRefresh\u201D clears the filter).");
 }
 

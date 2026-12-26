@@ -16,13 +16,13 @@
 
 void Refresh() {
     int c = SelColl();
-    Il2CppObject* coll = c >= 0 ? g_colls[c].coll : nullptr;
-    g_findActive = false;
+    Il2CppObject* coll = c >= 0 ? g_data.collections[c].coll : nullptr;
+    g_ui.findActive = false;
     std::wstring msg;
     if (!RunOnMain([&] { msg = MT_LoadInventories(); }))
         msg = T(L"Game not responding (is it loading?).");
     int lang = IniInt(L"Names", 0);
-    if (lang > 0 && lang < 3 && !g_localeOverride && !g_defs.empty())
+    if (lang > 0 && lang < 3 && !g_language.locale && !g_data.definitions.empty())
         RunOnMain([&] { msg = MT_SetLanguage(lang); }, 60000);
     ApplyUiLanguage();
     UpdateClient();
@@ -31,8 +31,6 @@ void Refresh() {
     ReloadStacks(true);
     SetStatus(msg);
 }
-
-static int g_autoTick = 0;
 
 static bool SameStacks(const std::vector<StackEntry>& a, const std::vector<StackEntry>& b) {
     if (a.size() != b.size())
@@ -45,22 +43,23 @@ static bool SameStacks(const std::vector<StackEntry>& a, const std::vector<Stack
 }
 
 void AutoRefresh() {
-    if (g_busy || !IsWindowVisible(g_wnd) || IsIconic(g_wnd))
+    if (g_ui.busy || !IsWindowVisible(g_window.main) || IsIconic(g_window.main))
         return;
-    g_busy = true;
+    g_ui.busy = true;
     // Inventories (every 3rd tick)
-    if (++g_autoTick % 3 == 0) {
+    static int tick = 0;
+    if (++tick % 3 == 0) {
         int c = SelColl();
-        Il2CppObject* coll = c >= 0 ? g_colls[c].coll : nullptr;
-        std::vector<CollEntry> before = g_colls;
-        size_t defs = g_defs.size();
+        Il2CppObject* coll = c >= 0 ? g_data.collections[c].coll : nullptr;
+        std::vector<CollEntry> before = g_data.collections;
+        size_t defs = g_data.definitions.size();
         if (RunOnMain([&] { MT_LoadInventories(true); }, 3000)) {
             ApplyUiLanguage();
-            if (g_defs.size() != defs)
+            if (g_data.definitions.size() != defs)
                 FillDefs();
-            bool same = before.size() == g_colls.size();
+            bool same = before.size() == g_data.collections.size();
             for (size_t i = 0; same && i < before.size(); i++)
-                same = before[i].coll == g_colls[i].coll && before[i].label == g_colls[i].label;
+                same = before[i].coll == g_data.collections[i].coll && before[i].label == g_data.collections[i].label;
             if (!same) {
                 FillColls(coll);
                 if (coll && SelColl() < 0)
@@ -72,11 +71,11 @@ void AutoRefresh() {
     int c = SelColl();
     if (c >= 0) {
         int s = SelStack();
-        Il2CppObject* stack = s >= 0 ? g_stacks[s].stack : nullptr;
-        Il2CppObject* coll = g_colls[c].coll;
-        std::vector<StackEntry> before = g_stacks;
-        if (RunOnMain([&] { MT_LoadStacks(coll); }, 3000) && !SameStacks(before, g_stacks))
+        Il2CppObject* stack = s >= 0 ? g_data.stacks[s].stack : nullptr;
+        Il2CppObject* coll = g_data.collections[c].coll;
+        std::vector<StackEntry> before = g_data.stacks;
+        if (RunOnMain([&] { MT_LoadStacks(coll); }, 3000) && !SameStacks(before, g_data.stacks))
             FillItems(stack);
     }
-    g_busy = false;
+    g_ui.busy = false;
 }

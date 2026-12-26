@@ -16,9 +16,13 @@ struct Table {
     bool down = false;
 };
 
-extern Table g_tColls;
-extern Table g_tItems;
-extern Table g_tDefs;
+struct Tables {
+    Table inventories{L"Inventories", {L"Inventory", L"Section", L"Items"}, {0.60, 0.27, 0.12}};
+    Table items{L"Items", {L"Name", L"ID", L"Amount", L"Durability"}, {0.35, 0.23, 0.17, 0.24}};
+    Table catalog{L"AddItems", {L"Name", L"ID"}, {0.47, 0.52}};  // all items that can be added
+};
+
+extern Tables g_tables;
 
 std::wstring CellText(const Table& t, int i, int col);
 void SetHeaders(Table& t);

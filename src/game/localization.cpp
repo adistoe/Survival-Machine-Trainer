@@ -98,9 +98,7 @@ static std::wstring AttributeValue(Il2CppObject* def, const std::wstring& attr) 
     return L"";
 }
 
-int g_lang = 0;
-Il2CppObject* g_localeOverride = nullptr;
-static bool g_localeLogged = false;
+NameLanguage g_language;
 
 Il2CppObject* FindLocale(const char* prefix) {
     Il2CppClass* lsc = FindClass("UnityEngine.Localization.Settings", "LocalizationSettings");
@@ -121,8 +119,8 @@ Il2CppObject* FindLocale(const char* prefix) {
         if (!hit && Lower8(code).rfind(prefix, 0) == 0)
             hit = loc;
     }
-    if (!g_localeLogged) {
-        g_localeLogged = true;
+    if (!g_language.logged) {
+        g_language.logged = true;
         Log("Languages in game: %s", all.c_str());
     }
     return hit;
@@ -160,9 +158,9 @@ std::wstring Translate(Il2CppObject* def, const std::wstring& id) {
             g_loc.ok = false;
         return L"";
     }
-    if (g_lang != 0 && g_localeOverride)
+    if (g_language.choice != 0 && g_language.locale)
         if (const MethodInfo* so = FindMethodPrefix(g_loc.locStringClass, "set_LocaleOverride", {"Locale"}))
-            Call(so, ls, {g_localeOverride});
+            Call(so, ls, {g_language.locale});
     Il2CppObject* s = Call(g_loc.lsGet, ls, {}, &ok);
     std::wstring res = ok ? StrW((Il2CppString*)s) : L"";
     if (!ok && ++g_loc.fails > 15 && g_loc.hits == 0) {

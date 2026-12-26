@@ -10,8 +10,13 @@ std::wstring MT_KillAllZombies(bool headshots);
 
 // No new zombies: the game activates its areas only near a player, so without that distance they stay empty,
 // and a night of the zombies is a normal one for a machine without weak points.
-extern Held g_areas, g_nights, g_weakPoints;  // g_weakPoints: clock of the game, its weak points
-extern void (*pFieldSet)(Il2CppObject*, void*, void*);
+struct CalmState {
+    Held areas;
+    Held nights;
+    Held weakPoints;  // clock of the game, its weak points
+};
+
+extern CalmState g_calm;
 
 void UpdateCalm(bool on);
 

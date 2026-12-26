@@ -103,9 +103,6 @@ void LogOnce(const std::string& s) {
         Log("Options: %s", s.c_str());
 }
 
-uintptr_t (*pHandleNew)(Il2CppObject*, bool);
-void (*pHandleFree)(uintptr_t);
-
 bool Alive(Il2CppObject* o) {
     void** p = (void**)FieldPtr(o, "m_CachedPtr");
     return p && *p;

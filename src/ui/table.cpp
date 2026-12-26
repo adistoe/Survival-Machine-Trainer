@@ -14,20 +14,18 @@
 #include "ui/controls.h"
 #include "ui/theme.h"
 
-Table g_tColls{L"Inventories", {L"Inventory", L"Section", L"Items"}, {0.60, 0.27, 0.12}};
-Table g_tItems{L"Items", {L"Name", L"ID", L"Amount", L"Durability"}, {0.35, 0.23, 0.17, 0.24}};
-Table g_tDefs{L"AddItems", {L"Name", L"ID"}, {0.47, 0.52}};
+Tables g_tables;
 
 std::wstring CellText(const Table& t, int i, int col) {
-    if (&t == &g_tColls) {
-        const CollEntry& e = g_colls[i];
+    if (&t == &g_tables.inventories) {
+        const CollEntry& e = g_data.collections[i];
         return col == 0 ? e.inventory : col == 1 ? e.section : std::to_wstring(e.count);
     }
-    if (&t == &g_tDefs) {
-        const DefEntry& d = g_defs[i];
+    if (&t == &g_tables.catalog) {
+        const DefEntry& d = g_data.definitions[i];
         return col == 1 || d.name.empty() ? d.id : d.name;
     }
-    const StackEntry& s = g_stacks[i];
+    const StackEntry& s = g_data.stacks[i];
     if (col == 0)
         return s.name.empty() ? s.id : s.name;
     if (col == 1)
@@ -44,12 +42,12 @@ std::wstring CellText(const Table& t, int i, int col) {
 
 // Sorts the rows by the chosen column. Items without durability always come last.
 static double SortNumber(const Table& t, int i, int col) {
-    if (&t == &g_tColls && col == 2)
-        return g_colls[i].count;
-    if (&t == &g_tItems && col == 2)
-        return g_stacks[i].amount;
-    if (&t == &g_tItems && col == 3) {
-        const StackEntry& s = g_stacks[i];
+    if (&t == &g_tables.inventories && col == 2)
+        return g_data.collections[i].count;
+    if (&t == &g_tables.items && col == 2)
+        return g_data.stacks[i].amount;
+    if (&t == &g_tables.items && col == 3) {
+        const StackEntry& s = g_data.stacks[i];
         return s.dur < 0 ? -1 : s.maxDur > 0 ? s.dur / s.maxDur : s.dur;
     }
     return 0;
@@ -66,7 +64,7 @@ static void SortView(Table& t) {
     };
 
     std::vector<Key> keys;
-    bool dur = &t == &g_tItems && t.sort == 3, number = dur || (&t != &g_tDefs && t.sort == 2);
+    bool dur = &t == &g_tables.items && t.sort == 3, number = dur || (&t != &g_tables.catalog && t.sort == 2);
     for (int i : t.view)
         keys.push_back({SortNumber(t, i, t.sort), number ? L"" : CellText(t, i, t.sort), i});
     std::stable_sort(keys.begin(), keys.end(), [&](const Key& a, const Key& b) {
@@ -112,8 +110,8 @@ void SelectRow(const Table& t, int row) {
 
 void ShowRows(Table& t, int entry, bool toTop) {
     SortView(t);
-    bool before = g_programmatic;
-    g_programmatic = true;
+    bool before = g_ui.fillingTable;
+    g_ui.fillingTable = true;
     int n = (int)t.view.size(), have = ListView_GetItemCount(t.h), select = -1;
     bool many = std::abs(n - have) > 50;
     if (many)
@@ -148,7 +146,7 @@ void ShowRows(Table& t, int entry, bool toTop) {
     }
     if (toTop && n)
         ListView_EnsureVisible(t.h, 0, FALSE);
-    g_programmatic = before;
+    g_ui.fillingTable = before;
 }
 
 void SortBy(Table& t, int column) {
@@ -201,8 +199,8 @@ void FitColumns(Table& t) {
 
 HWND MakeTable(Table& t, int id) {
     t.h = MakeCtl(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_TABSTOP, id);
-    if (pSetWindowTheme)
-        pSetWindowTheme(t.h, L"Explorer", nullptr);
+    if (g_comctl.setTheme)
+        g_comctl.setTheme(t.h, L"Explorer", nullptr);
     ListView_SetExtendedListViewStyle(t.h, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
     std::wstring key = t.key;
     t.sort = IniInt(key + L"SortBy", -1);

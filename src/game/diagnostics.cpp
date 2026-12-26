@@ -140,7 +140,7 @@ std::wstring MT_Diagnose() {
     if (!InitApi(err))
         return W(err);
     wchar_t path[MAX_PATH];
-    wcscpy(path, g_logPath);
+    wcscpy(path, g_app.logPath);
     wchar_t* slash = wcsrchr(path, L'\\');
     wcscpy(slash ? slash + 1 : path, L"SMTrainer-Diagnostics.txt");
     g_diag = _wfopen(path, L"w");

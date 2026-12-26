@@ -8,11 +8,10 @@
 
 #include "loader/loader_api.h"
 
-wchar_t g_logPath[MAX_PATH];
-HMODULE g_self;
+App g_app;
 
 void Log(const char* fmt, ...) {
-    FILE* f = _wfopen(g_logPath, L"a");
+    FILE* f = _wfopen(g_app.logPath, L"a");
     if (!f)
         return;
     SYSTEMTIME st;
@@ -26,12 +25,10 @@ void Log(const char* fmt, ...) {
     fclose(f);
 }
 
-LoaderApi* g_api;
-
 static void RunTrampoline(void* ctx) {
     (*(std::function<void()>*)ctx)();
 }
 
 bool RunOnMain(std::function<void()> fn, UINT timeoutMs) {
-    return g_api->RunOnMain(RunTrampoline, &fn, timeoutMs);
+    return g_app.loader->RunOnMain(RunTrampoline, &fn, timeoutMs);
 }

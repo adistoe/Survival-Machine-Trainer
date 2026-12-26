@@ -52,9 +52,7 @@ std::wstring MT_RepairMachine() {
 
 // Attacks and wear are separate: every player's game wears out the core components on its own, without any damage.
 // So the host stops its own wear and sends the health of the components to the others.
-static Held g_structures;
-std::set<Il2CppObject*> g_protected;
-bool g_wearOff;
+MachineState g_machine;
 
 static int SendHealth(const std::vector<Il2CppObject*>& components) {
     Il2CppClass* k = FindClass("", "SavePlayerData");
@@ -87,7 +85,7 @@ static int SendHealth(const std::vector<Il2CppObject*>& components) {
 static void LogWear(const std::vector<Il2CppObject*>& components, int players) {
     static std::map<Il2CppObject*, float> last;
     static DWORD at;
-    const bool start = !g_wearOff, all = start || GetTickCount() - at >= 300000;
+    const bool start = !g_machine.wearOff, all = start || GetTickCount() - at >= 300000;
     if (start)
         last.clear();
     if (all) {
@@ -114,26 +112,26 @@ static void LogWear(const std::vector<Il2CppObject*>& components, int players) {
 
 void UpdateMachine(bool protect, bool noWear) {
     std::vector<Il2CppObject*> components;
-    for (Il2CppObject* s : HeldObjects(g_structures, "Structure", 2000)) {
+    for (Il2CppObject* s : HeldObjects(g_machine.structures, "Structure", 2000)) {
         if (IsKind(s, "Repair") || !BoolCall(s, "get_IsPieceBuilt"))
             continue;
         Il2CppObject* h = CallByName(s, "get_StructureHealth");
         if (!h)
             continue;
         const bool component = IsKind(s, "WeakPoint");
-        if (component && (noWear || g_wearOff))
+        if (component && (noWear || g_machine.wearOff))
             if (Il2CppObject* a = CallByName(h, "get_HealthAttribute")) {
                 SetField<float>(a, "m_AutoUpdateAmount", noWear ? 0 : Original<float>(a, "m_AutoUpdateAmount"));
                 components.push_back(s);
             }
         if (!protect) {
-            if (g_protected.erase(h))
+            if (g_machine.protectedParts.erase(h))
                 SetBool(h, "set_Invincible", false);
             continue;
         }
         if (!BoolCall(h, "get_Invincible")) {
             SetBool(h, "set_Invincible", true);
-            g_protected.insert(h);
+            g_machine.protectedParts.insert(h);
         }
         float cur = HealthVal(h, "get_HealthValue"), mx = HealthVal(h, "get_MaxHealthValue");
         if (cur < 0 || mx <= 0 || cur >= mx * 0.97f || (component && cur > 0 && !noWear))
@@ -144,21 +142,18 @@ void UpdateMachine(bool protect, bool noWear) {
     }
     static DWORD sent;
     static int players;
-    if (noWear && (!g_wearOff || GetTickCount() - sent >= 10000)) {
+    if (noWear && (!g_machine.wearOff || GetTickCount() - sent >= 10000)) {
         players = SendHealth(components);
         sent = GetTickCount();
     }
     if (noWear)
         LogWear(components, players);
-    g_wearOff = noWear;
+    g_machine.wearOff = noWear;
     if (!protect)
-        g_protected.clear();
+        g_machine.protectedParts.clear();
     if (!protect && !noWear)
-        g_structures.Clear();
+        g_machine.structures.Clear();
 }
-
-Held g_engine, g_burners, g_heaters;
-std::map<Il2CppObject*, float> g_energy;
 
 void UpdateFuel(double share) {
     std::map<Il2CppObject*, float> now;
@@ -168,27 +163,25 @@ void UpdateFuel(double share) {
             LogOnce("fuel field not found");
             return;
         }
-        auto last = g_energy.find(o);
-        if (last != g_energy.end() && *e < last->second)
+        auto last = g_machine.energy.find(o);
+        if (last != g_machine.energy.end() && *e < last->second)
             *e += (float)((last->second - *e) * (1 - share));
         now[o] = *e;
     };
-    for (Il2CppObject* o : HeldObjects(g_engine, "FuelSystem", 2000))
+    for (Il2CppObject* o : HeldObjects(g_machine.engine, "FuelSystem", 2000))
         update(o);
-    for (Il2CppObject* o : HeldObjects(g_burners, "FuelUser", 2000))
+    for (Il2CppObject* o : HeldObjects(g_machine.burners, "FuelUser", 2000))
         update(o);
-    g_energy.swap(now);
+    g_machine.energy.swap(now);
 }
 
 void UpdateHeaters(double times) {
-    for (Il2CppObject* h : HeldObjects(g_heaters, "Heater", 2000))
+    for (Il2CppObject* h : HeldObjects(g_machine.heaters, "Heater", 2000))
         SetField<float>(h, "range", (Original<float>(h, "range") + 3) * times - 3);  // the game adds 3 m itself
 }
 
-Held g_drive;
-
 void UpdateGears(const Extras& x) {
-    for (Il2CppObject* e : HeldObjects(g_drive, "EngineSystem", 2000)) {
+    for (Il2CppObject* e : HeldObjects(g_machine.drive, "EngineSystem", 2000)) {
         if (!BoolCall(e, "get_HasStateAuthority"))
             continue;
         std::vector<Il2CppObject*> levels = ListItems(FieldObj(FieldObj(e, "upgrade"), "upgrade"));

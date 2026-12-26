@@ -44,27 +44,95 @@ enum {
     ID_OPTION = ID_SECTION + 10
 };
 
-extern HWND g_wnd, g_content, g_bar, hColls, hCollSearch, hItems, hAmount, hSearch, hDefs, hAddAmount, hStatus, hLang,
-    hSection[2];
+// The window, its two panels and what does not belong to a section
+struct WindowControls {
+    HWND main = nullptr;
+    HWND content = nullptr;  // scrolls if the window is too small
+    HWND bar = nullptr;      // status bar at the bottom
+    HWND title = nullptr;
+    HWND version = nullptr;
+    HWND languageLabel = nullptr;
+    HWND language = nullptr;
+    HWND notice = nullptr;  // shown to guests
+    HWND sections[2] = {};  // title rows of the sections
+    HWND status = nullptr;
+    HWND hot = nullptr;  // button under the mouse
+};
 
-extern HWND hTitle, hSub, hNames, hCollsTitle, hItemsTitle, hItemsOf, hDefsTitle, hAmountLabel, hAddLabel, hMachineHead,
-    hMachineHint, hZombieHead, hZombieHint, hTeleport, hBlueprints, hSpawnLabel, hSpawnCount, hZombie[ZOMBIES],
-    hTimeLabel, hMiddle, hNotice;
+extern WindowControls g_window;
 
-extern bool g_busy;                     // a user action (or its message box) is in progress
-extern bool g_programmatic;             // a table is being refilled by code, ignore selection events
-extern std::set<HWND> g_onBg, g_muted;  // controls on the window background / texts in grey
-extern BOOL(WINAPI* pSetWindowSubclass)(HWND, SUBCLASSPROC, UINT_PTR, DWORD_PTR);
-extern BOOL(WINAPI* pRemoveWindowSubclass)(HWND, SUBCLASSPROC, UINT_PTR);
-extern LRESULT(WINAPI* pDefSubclassProc)(HWND, UINT, WPARAM, LPARAM);
-extern HRESULT(WINAPI* pSetWindowTheme)(HWND, LPCWSTR, LPCWSTR);
+// The three tables: inventories, items of the selected one and all items that can be added
+struct InventoryControls {
+    HWND inventoriesTitle = nullptr;
+    HWND inventorySearch = nullptr;
+    HWND inventories = nullptr;
+    HWND itemsTitle = nullptr;
+    HWND itemsOf = nullptr;  // name of the selected inventory
+    HWND items = nullptr;
+    HWND amountLabel = nullptr;
+    HWND amount = nullptr;
+    HWND catalogTitle = nullptr;
+    HWND catalogSearch = nullptr;
+    HWND catalog = nullptr;
+    HWND addAmountLabel = nullptr;
+    HWND addAmount = nullptr;
+};
+
+extern InventoryControls g_inventoryControls;
+
+// Section "Player and weapons", without its options
+struct PlayerControls {
+    HWND teleportHint = nullptr;
+    HWND blueprintsHint = nullptr;
+};
+
+extern PlayerControls g_playerControls;
+
+// Section "Machine, zombies and time", without its options
+struct WorldControls {
+    HWND machineTitle = nullptr;
+    HWND machineHint = nullptr;
+    HWND zombiesTitle = nullptr;
+    HWND zombiesHint = nullptr;
+    HWND spawnLabel = nullptr;
+    HWND spawnCount = nullptr;
+    HWND zombieTypes[ZOMBIES] = {};
+    HWND timeLabel = nullptr;
+    HWND middle = nullptr;  // check box "To the middle"
+};
+
+extern WorldControls g_worldControls;
+
+// Controls that are treated alike
+struct ControlGroups {
+    std::set<HWND> onBackground;                              // controls on the window background
+    std::set<HWND> muted;                                     // texts in grey
+    std::vector<std::pair<HWND, const wchar_t*>> translated;  // their English texts, to switch the language
+};
+
+extern ControlGroups g_controlGroups;
+
+// Functions of the common controls, version 6. setTheme can be missing.
+struct CommonControls {
+    BOOL(WINAPI* setSubclass)(HWND, SUBCLASSPROC, UINT_PTR, DWORD_PTR) = nullptr;
+    BOOL(WINAPI* removeSubclass)(HWND, SUBCLASSPROC, UINT_PTR) = nullptr;
+    LRESULT(WINAPI* defSubclassProc)(HWND, UINT, WPARAM, LPARAM) = nullptr;
+    HRESULT(WINAPI* setTheme)(HWND, LPCWSTR, LPCWSTR) = nullptr;
+};
+
+extern CommonControls g_comctl;
+
+struct UiState {
+    bool busy = false;          // a user action (or its message box) is in progress
+    bool fillingTable = false;  // a table is being refilled by code, ignore selection events
+    bool findActive = false;    // inventory table restricted to the locations of an item
+};
+
+extern UiState g_ui;
 
 void SetStatus(const std::wstring& s);
 std::wstring SearchText(HWND edit);
 int ReadInt(HWND edit, bool& ok);
-
-// Controls with a translatable caption (English source text) for switching the UI language.
-extern std::vector<std::pair<HWND, const wchar_t*>> g_captions;
 
 HWND MakeCtl(const wchar_t* cls, const wchar_t* text, DWORD style, int id = 0, HFONT font = nullptr, DWORD ex = 0,
              HWND parent = nullptr);
@@ -76,7 +144,7 @@ HWND Button(const wchar_t* text, int id, HWND parent = nullptr);
 struct BusyGuard {
     bool prev;
 
-    BusyGuard() : prev(g_busy) { g_busy = true; }
+    BusyGuard() : prev(g_ui.busy) { g_ui.busy = true; }
 
-    ~BusyGuard() { g_busy = prev; }
+    ~BusyGuard() { g_ui.busy = prev; }
 };

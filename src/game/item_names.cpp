@@ -26,10 +26,7 @@ static std::wstring Prettify(const std::wstring& id) {
     return out;
 }
 
-std::unordered_map<std::wstring, std::wstring> g_tableNames;
-static std::unordered_map<std::wstring, std::wstring> g_itemNames;  // same, item definition tables only
-std::string g_tableLocale;
-static bool g_tablesTried = false;
+NameTables g_nameTables;
 
 static std::wstring NormKey(const std::wstring& s) {
     std::wstring o;
@@ -40,9 +37,9 @@ static std::wstring NormKey(const std::wstring& s) {
 }
 
 static void BuildTableNames(const std::string& wanted) {
-    g_tableNames.clear();
-    g_itemNames.clear();
-    g_tableLocale = wanted;
+    g_nameTables.all.clear();
+    g_nameTables.items.clear();
+    g_nameTables.locale = wanted;
     Il2CppClass* st = FindClass("UnityEngine.Localization.Tables", "StringTable");
     const MethodInfo* fa =
         g_classes.resources ? FindMethod(g_classes.resources, "FindObjectsOfTypeAll", 1, {"Type"}) : nullptr;
@@ -52,8 +49,8 @@ static void BuildTableNames(const std::string& wanted) {
     }
     bool ok;
     auto tables = ListItems(Call(fa, nullptr, {TypeObject(st)}, &ok));
-    bool logTables = !g_tablesTried;
-    g_tablesTried = true;
+    bool logTables = !g_nameTables.tried;
+    g_nameTables.tried = true;
     if (logTables)
         Log("Tables: %zu string tables loaded, wanted locale \"%s\"", tables.size(), wanted.c_str());
     for (Il2CppObject* t : tables) {
@@ -88,35 +85,33 @@ static void BuildTableNames(const std::string& wanted) {
             if (text.empty())
                 continue;
             std::wstring nk = NormKey(StrW(key));
-            g_tableNames.emplace(nk, text);
+            g_nameTables.all.emplace(nk, text);
             if (tname.find("ItemDefinition") != std::string::npos)
-                g_itemNames.emplace(nk, text);
+                g_nameTables.items.emplace(nk, text);
         }
     }
-    Log("Tables: %zu texts indexed for locale \"%s\"", g_tableNames.size(), wanted.c_str());
+    Log("Tables: %zu texts indexed for locale \"%s\"", g_nameTables.all.size(), wanted.c_str());
 }
 
-static int g_tableHitsLogged = 0;
-
 static std::wstring TableName(const std::wstring& id) {
-    std::string wanted = g_lang == 1 ? "de" : g_lang == 2 ? "en" : GameLocaleCode();
-    if (!g_tablesTried || wanted != g_tableLocale)
+    std::string wanted = g_language.choice == 1 ? "de" : g_language.choice == 2 ? "en" : GameLocaleCode();
+    if (!g_nameTables.tried || wanted != g_nameTables.locale)
         BuildTableNames(wanted);
-    if (g_tableNames.empty())
+    if (g_nameTables.all.empty())
         return L"";
     std::wstring n = NormKey(id);
     const std::wstring cands[] = {n, n + L"name", n + L"title", L"item" + n, L"itemname" + n, n + L"itemname"};
     // 1) exact key in the item definition table
     for (const std::wstring& k : cands) {
-        auto it = g_itemNames.find(k);
-        if (it != g_itemNames.end())
+        auto it = g_nameTables.items.find(k);
+        if (it != g_nameTables.items.end())
             return it->second;
     }
     // 2) fuzzy: an item table key that starts or ends with the ID (shortest wins, no descriptions)
     const std::wstring* best = nullptr;
     size_t bestLen = (size_t)-1;
     if (n.size() >= 4)
-        for (auto& kv : g_itemNames) {
+        for (auto& kv : g_nameTables.items) {
             const std::wstring& k = kv.first;
             if (k.size() <= n.size() || k.find(L"description") != std::wstring::npos || k.find(L"desc") == k.size() - 4)
                 continue;
@@ -128,26 +123,24 @@ static std::wstring TableName(const std::wstring& id) {
             }
         }
     if (best) {
-        if (g_tableHitsLogged++ < 5)
+        if (g_nameTables.hitsLogged++ < 5)
             Log("Tables (fuzzy): %s -> %s", Narrow(id).c_str(), Narrow(*best).c_str());
         return *best;
     }
     // 3) exact key in any other table
     for (const std::wstring& k : cands) {
-        auto it = g_tableNames.find(k);
-        if (it != g_tableNames.end())
+        auto it = g_nameTables.all.find(k);
+        if (it != g_nameTables.all.end())
             return it->second;
     }
     return L"";
 }
 
-std::unordered_map<Il2CppObject*, std::wstring> g_nameCache;
-
 std::wstring DisplayName(Il2CppObject* def) {
     if (!def)
         return L"";
-    auto it = g_nameCache.find(def);
-    if (it != g_nameCache.end())
+    auto it = g_nameTables.cache.find(def);
+    if (it != g_nameTables.cache.end())
         return it->second;
     std::wstring id = UnityName(def);
     std::wstring res = TableName(id);
@@ -155,7 +148,7 @@ std::wstring DisplayName(Il2CppObject* def) {
         res = Translate(def, id);
     if (res.empty())
         res = Prettify(id);
-    g_nameCache[def] = res;
+    g_nameTables.cache[def] = res;
     return res;
 }
 

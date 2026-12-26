@@ -4,9 +4,6 @@
 
 #include <vector>
 
-extern bool g_open[2];  // which sections below the tables are unfolded
-extern int g_scroll, g_contentH;
-
 // White area; head: height of its title row; line: x of a divider or 0, down to lineEnd
 struct Card {
     RECT r;
@@ -14,7 +11,14 @@ struct Card {
     bool notice = false;
 };
 
-extern std::vector<Card> g_cards;
+struct LayoutState {
+    bool open[2] = {true, true};  // which sections below the tables are unfolded
+    int scroll = 0;
+    int contentHeight = 0;
+    std::vector<Card> cards;
+};
+
+extern LayoutState g_layout;
 
 void Layout();
 void Scroll(int to);

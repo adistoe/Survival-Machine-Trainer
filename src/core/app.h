@@ -7,15 +7,19 @@
 #include "loader/loader_api.h"
 
 inline const wchar_t* const VERSION = L"v1.1.0";
-extern wchar_t g_logPath[MAX_PATH];
-extern HMODULE g_self;
+
+struct App {
+    LoaderApi* loader = nullptr;
+    HMODULE instance = nullptr;  // this DLL
+    wchar_t logPath[MAX_PATH] = {};
+};
+
+extern App g_app;
 
 void Log(const char* fmt, ...);
 
 // The loader (SMTrainerLoader.dll) hooks the game window and runs our functions
 // on the game's main thread.
-extern LoaderApi* g_api;
-
 bool RunOnMain(std::function<void()> fn, UINT timeoutMs = 15000);
 
 inline constexpr UINT WM_TRAINER_STOP = WM_APP + 0x3B0;

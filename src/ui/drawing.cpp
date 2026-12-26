@@ -14,16 +14,16 @@
 void PaintPanel(HWND h, HDC dc) {
     RECT r;
     GetClientRect(h, &r);
-    FillRect(dc, &r, h == g_bar ? g_cardBrush : g_bgBrush);
+    FillRect(dc, &r, h == g_window.bar ? g_theme.cardBrush : g_theme.backgroundBrush);
     HPEN line = CreatePen(PS_SOLID, 1, C_LINE);
     HGDIOBJ op = SelectObject(dc, line);
-    if (h == g_bar) {
+    if (h == g_window.bar) {
         MoveToEx(dc, 0, 0, nullptr);
         LineTo(dc, r.right, 0);
     } else {
-        HGDIOBJ ob = SelectObject(dc, g_cardBrush);
-        for (auto& c : g_cards) {
-            SelectObject(dc, c.notice ? g_noticeBrush : g_cardBrush);
+        HGDIOBJ ob = SelectObject(dc, g_theme.cardBrush);
+        for (auto& c : g_layout.cards) {
+            SelectObject(dc, c.notice ? g_theme.noticeBrush : g_theme.cardBrush);
             RoundRect(dc, c.r.left, c.r.top, c.r.right, c.r.bottom, S(14), S(14));
             if (c.r.bottom - c.r.top <= c.head + 2)
                 continue;
@@ -40,11 +40,9 @@ void PaintPanel(HWND h, HDC dc) {
     DeleteObject(line);
 }
 
-static HWND g_hot;  // button under the mouse
-
 LRESULT CALLBACK ButtonProc(HWND h, UINT m, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR) {
-    if (m == WM_MOUSEMOVE && g_hot != h) {
-        g_hot = h;
+    if (m == WM_MOUSEMOVE && g_window.hot != h) {
+        g_window.hot = h;
         InvalidateRect(h, nullptr, FALSE);
         TRACKMOUSEEVENT t{};
         t.cbSize = sizeof(t);
@@ -53,15 +51,15 @@ LRESULT CALLBACK ButtonProc(HWND h, UINT m, WPARAM wp, LPARAM lp, UINT_PTR id, D
         TrackMouseEvent(&t);
     }
     if (m == WM_MOUSELEAVE) {
-        if (g_hot == h)
-            g_hot = nullptr;
+        if (g_window.hot == h)
+            g_window.hot = nullptr;
         InvalidateRect(h, nullptr, FALSE);
     }
     if (m == WM_ERASEBKGND)
         return 1;
     if (m == WM_NCDESTROY)
-        pRemoveWindowSubclass(h, ButtonProc, id);
-    return pDefSubclassProc(h, m, wp, lp);
+        g_comctl.removeSubclass(h, ButtonProc, id);
+    return g_comctl.defSubclassProc(h, m, wp, lp);
 }
 
 static std::wstring SectionSummary(int k) {
@@ -69,7 +67,7 @@ static std::wstring SectionSummary(int k) {
     int n = 0;
     for (auto& o : g_options)
         n += o.section == k && x.On(o.id);
-    std::wstring s = g_client ? T(L"Greyed out: only for the host") : L"";
+    std::wstring s = g_optionState.client ? T(L"Greyed out: only for the host") : L"";
     if (n)
         s += (s.empty() ? L"" : L" \u00B7 ") + std::to_wstring(n) + T(L" active");
     return s;
@@ -80,10 +78,10 @@ void DrawButton(DRAWITEMSTRUCT* d) {
     HDC dc = d->hDC;
     RECT r = d->rcItem;
     bool down = d->itemState & ODS_SELECTED;
-    bool hot = g_hot == d->hwndItem, off = d->itemState & ODS_DISABLED;
+    bool hot = g_window.hot == d->hwndItem, off = d->itemState & ODS_DISABLED;
     wchar_t text[128] = L"";
     GetWindowTextW(d->hwndItem, text, 128);
-    FillRect(dc, &r, g_onBg.count(d->hwndItem) ? g_bgBrush : g_cardBrush);
+    FillRect(dc, &r, g_controlGroups.onBackground.count(d->hwndItem) ? g_theme.backgroundBrush : g_theme.cardBrush);
     SetBkMode(dc, TRANSPARENT);
     if (id >= ID_SECTION && id < ID_SECTION + SECTIONS) {
         int k = id - ID_SECTION;
@@ -97,7 +95,7 @@ void DrawButton(DRAWITEMSTRUCT* d) {
         }
         int cx = r.left + S(26), cy = (r.top + r.bottom) / 2, a = S(5);
         POINT q[3];
-        if (g_open[k]) {
+        if (g_layout.open[k]) {
             q[0] = {cx - a, cy - a / 2};
             q[1] = {cx + a, cy - a / 2};
             q[2] = {cx, cy + a / 2 + 1};
@@ -116,11 +114,11 @@ void DrawButton(DRAWITEMSTRUCT* d) {
         DeleteObject(n);
         RECT t = r;
         t.left += S(44);
-        SelectObject(dc, g_fontSec);
+        SelectObject(dc, g_theme.sectionFont);
         SetTextColor(dc, C_TEXT);
         DrawTextW(dc, text, -1, &t, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         t.right -= S(20);
-        SelectObject(dc, g_font);
+        SelectObject(dc, g_theme.font);
         SetTextColor(dc, C_MUTED);
         DrawTextW(dc, SectionSummary(k).c_str(), -1, &t, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     } else {
@@ -141,7 +139,7 @@ void DrawButton(DRAWITEMSTRUCT* d) {
         SelectObject(dc, ob);
         DeleteObject(pen);
         DeleteObject(br);
-        SelectObject(dc, on ? g_fontBold : g_font);
+        SelectObject(dc, on ? g_theme.boldFont : g_theme.font);
         SetTextColor(dc, off ? C_DISABLED : on ? RGB(255, 255, 255) : C_TEXT);
         RECT t = r;
         InflateRect(&t, -S(6), 0);

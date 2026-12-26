@@ -24,9 +24,14 @@ struct LocInfo {
 
 extern LocInfo g_loc;
 
-// Language of the names: 0 = as in game, 1 = German, 2 = English
-extern int g_lang;
-extern Il2CppObject* g_localeOverride;
+// Language of the names
+struct NameLanguage {
+    int choice = 0;                  // 0 = as in game, 1 = German, 2 = English
+    Il2CppObject* locale = nullptr;  // of the game, for the chosen language
+    bool logged = false;
+};
+
+extern NameLanguage g_language;
 
 Il2CppObject* FindLocale(const char* prefix);
 std::wstring Translate(Il2CppObject* def, const std::wstring& id);

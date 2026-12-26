@@ -15,8 +15,7 @@
 #include "unity/il2cpp_api.h"
 #include "unity/scene.h"
 
-Held g_weapons;
-static std::map<std::wstring, int32_t> g_projectiles;  // name of the prefab, its own type
+WeaponState g_weaponState;
 
 static void SetHeadshot(Il2CppObject* weapon, bool on) {
     SetField<int32_t>(weapon, "m_DamageType", on ? (int32_t)HIT_HEADSHOT : Original<int32_t>(weapon, "m_DamageType"));
@@ -33,28 +32,28 @@ static void SetProjectiles(bool on) {
     }
     for (Il2CppObject* o : ListItems(Call(all, nullptr, {TypeObject(k)}))) {
         std::wstring name = UnityName(o);
-        auto it = g_projectiles.find(name.substr(0, name.find(L"(Clone)")));
+        auto it = g_weaponState.projectiles.find(name.substr(0, name.find(L"(Clone)")));
         int32_t* type = (int32_t*)FieldPtr(o, "m_DamageType");
-        if (type && it != g_projectiles.end())
+        if (type && it != g_weaponState.projectiles.end())
             *type = on ? HIT_HEADSHOT : it->second;
     }
 }
 
 void UpdateHeadshots(bool on) {
     if (!on) {
-        for (Il2CppObject* w : g_weapons.objects)
+        for (Il2CppObject* w : g_weaponState.weapons.objects)
             if (Alive(w))
                 SetHeadshot(w, false);
-        if (!g_projectiles.empty())
+        if (!g_weaponState.projectiles.empty())
             SetProjectiles(false);
-        g_projectiles.clear();
-        g_weapons.Clear();
+        g_weaponState.projectiles.clear();
+        g_weaponState.weapons.Clear();
         return;
     }
     Il2CppObject* move = Player(P_MOVE);
     if (!move)
         return;
-    const bool search = g_weapons.Old(2000);
+    const bool search = g_weaponState.weapons.Old(2000);
     if (search) {
         Il2CppObject* go = CallByName(move, "get_gameObject");
         const MethodInfo* get =
@@ -70,13 +69,13 @@ void UpdateHeadshots(bool on) {
             if (Il2CppClass* k = FindClass("Opsive", kind))
                 for (Il2CppObject* w : ListItems(Call(get, go, {TypeObject(k), &inactive})))
                     mine.push_back(w);
-        for (Il2CppObject* w : g_weapons.objects)  // no longer ours
+        for (Il2CppObject* w : g_weaponState.weapons.objects)  // no longer ours
             if (Alive(w) && std::find(mine.begin(), mine.end(), w) == mine.end())
                 SetHeadshot(w, false);
-        g_weapons.Set(mine);
+        g_weaponState.weapons.Set(mine);
     }
     bool fresh = false;
-    for (Il2CppObject* w : g_weapons.objects) {
+    for (Il2CppObject* w : g_weaponState.weapons.objects) {
         if (!Alive(w))
             continue;
         SetHeadshot(w, true);
@@ -87,7 +86,7 @@ void UpdateHeadshots(bool on) {
         int32_t* type = (int32_t*)FieldPtr(p, "m_DamageType");
         if (!type || *type == HIT_HEADSHOT)
             continue;
-        g_projectiles.insert({UnityName(prefab), *type});
+        g_weaponState.projectiles.insert({UnityName(prefab), *type});
         fresh = true;
     }
     if (fresh)

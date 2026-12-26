@@ -15,14 +15,15 @@
 
 // Greys out what only the host can do.
 static void SetClient(bool client, int potions = 0) {
-    if (client == g_client && potions == g_potions)
+    if (client == g_optionState.client && potions == g_optionState.potions)
         return;
-    g_client = client;
-    g_potions = potions;
-    std::vector<HWND> all{hTimeLabel, hMiddle, hSpawnLabel, hSpawnCount};
+    g_optionState.client = client;
+    g_optionState.potions = potions;
+    std::vector<HWND> all{g_worldControls.timeLabel, g_worldControls.middle, g_worldControls.spawnLabel,
+                          g_worldControls.spawnCount};
     for (int id : {(int)ID_BLUEPRINTS, (int)ID_SPAWN, (int)ID_DAY, (int)ID_DUSK, (int)ID_NIGHT})
-        all.push_back(GetDlgItem(g_content, id));
-    all.insert(all.end(), hZombie, hZombie + ZOMBIES);
+        all.push_back(GetDlgItem(g_window.content, id));
+    all.insert(all.end(), g_worldControls.zombieTypes, g_worldControls.zombieTypes + ZOMBIES);
     for (auto& o : g_options) {
         for (HWND h : {o.h, o.hLabel, o.hUnit})
             if (h) {
@@ -35,12 +36,12 @@ static void SetClient(bool client, int potions = 0) {
             FillWeather(o.h);
     }
     if (client && std::find(all.begin(), all.end(), GetFocus()) != all.end())
-        SetFocus(g_wnd);  // a disabled field would keep the keyboard
+        SetFocus(g_window.main);  // a disabled field would keep the keyboard
     for (HWND h : all)
         EnableWindow(h, !client);
     ReadOptions();  // options that were off start again
     Layout();       // shows or hides the notice
-    for (HWND s : hSection)
+    for (HWND s : g_window.sections)
         InvalidateRect(s, nullptr, FALSE);
 }
 

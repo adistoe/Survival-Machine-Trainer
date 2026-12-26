@@ -35,25 +35,25 @@ void MT_Extras(const Extras& x) {
         UpdateModifiers(x);
     if (x.On(O_INSTANT) || x.On(O_RELOAD))
         UpdateReload(x);
-    if (slow && (x.On(O_HEADSHOT) || g_weapons.at))
+    if (slow && (x.On(O_HEADSHOT) || g_weaponState.weapons.at))
         UpdateHeadshots(x.On(O_HEADSHOT));
-    if (slow && (x.On(O_MACHINE) || x.On(O_WEAR) || !g_protected.empty() || g_wearOff))
+    if (slow && (x.On(O_MACHINE) || x.On(O_WEAR) || !g_machine.protectedParts.empty() || g_machine.wearOff))
         UpdateMachine(x.On(O_MACHINE), x.On(O_WEAR));
     if (x.On(O_FUEL))
         UpdateFuel(x.v[O_FUEL] / 100);
     else
-        g_energy.clear();
-    if (slow && (x.On(O_HEAT) || g_heaters.at))
+        g_machine.energy.clear();
+    if (slow && (x.On(O_HEAT) || g_machine.heaters.at))
         UpdateHeaters(x.v[O_HEAT]);
-    if (slow && (x.On(O_GEAR1) || x.On(O_GEAR2) || x.On(O_GEAR3) || g_drive.at))
+    if (slow && (x.On(O_GEAR1) || x.On(O_GEAR2) || x.On(O_GEAR3) || g_machine.drive.at))
         UpdateGears(x);
     if (x.On(O_TIME))
         UpdateTime();
     else
-        g_frozen = {};
-    if (slow && (x.On(O_CALM) || g_areas.at))
+        g_time.frozen = {};
+    if (slow && (x.On(O_CALM) || g_calm.areas.at))
         UpdateCalm(x.On(O_CALM));
-    if ((slow || x.v[O_WEATHER] != g_weatherNow) && (x.On(O_WEATHER) || g_weather.at))
+    if ((slow || x.v[O_WEATHER] != g_weatherState.current) && (x.On(O_WEATHER) || g_weatherState.managers.at))
         UpdateWeather((int)x.v[O_WEATHER]);
 }
 
@@ -69,27 +69,27 @@ void MT_ExtrasOff() {
         UpdateJump(x);
     UpdateSpeed(x);
     UpdateGlider(x);
-    if (!g_modifiers.empty())
+    if (!g_playerChanges.modifiers.empty())
         UpdateModifiers(x);
-    if (g_weapons.at)
+    if (g_weaponState.weapons.at)
         UpdateHeadshots(false);
-    if (!g_protected.empty() || g_wearOff)
+    if (!g_machine.protectedParts.empty() || g_machine.wearOff)
         UpdateMachine(false, false);
-    if (g_heaters.at)
+    if (g_machine.heaters.at)
         UpdateHeaters(1);
-    if (g_drive.at)
+    if (g_machine.drive.at)
         UpdateGears(x);
-    if (g_areas.at)
+    if (g_calm.areas.at)
         UpdateCalm(false);
-    if (g_weather.at)
+    if (g_weatherState.managers.at)
         UpdateWeather(WEATHER_GAME);
-    g_energy.clear();
-    g_engine.Clear();
-    g_burners.Clear();
-    g_heaters.Clear();
-    g_drive.Clear();
-    g_clock.Clear();
-    g_frozen = {};
+    g_machine.energy.clear();
+    g_machine.engine.Clear();
+    g_machine.burners.Clear();
+    g_machine.heaters.Clear();
+    g_machine.drive.Clear();
+    g_time.clocks.Clear();
+    g_time.frozen = {};
     g_tweaks.clear();
     g_player.Clear();
 }

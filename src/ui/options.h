@@ -21,17 +21,21 @@ struct Option {
 };
 
 extern Option g_options[OPTIONS];
-extern Extras g_extras;  // chosen values
-extern bool g_client;    // the player is not the host
-extern int g_potions;    // what a guest can do with the effects of potions, see MT_Potions
+
+struct OptionState {
+    Extras values = {};    // chosen values
+    bool client = false;   // the player is not the host
+    int potions = 0;       // what a guest can do with the effects of potions, see MT_Potions
+    bool running = false;  // an option is or was active, so the game needs an update
+    bool filling = false;  // a field is being set by code
+};
+
+extern OptionState g_optionState;
 
 bool HostOnly(int id);
 
 // Values in use: what only the host can change stays off for others, but keeps its setting.
 Extras ActiveExtras();
-
-extern bool g_extrasRun;  // an option is or was active, so the game needs an update
-extern bool g_filling;    // a field is being set by code
 
 double OptionValue(const Option& o);
 std::wstring NumberText(double v);

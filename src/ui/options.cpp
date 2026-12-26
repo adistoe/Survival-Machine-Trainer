@@ -41,16 +41,14 @@ Option g_options[OPTIONS] = {
     {O_HEAT, SEC_WORLD, L"HeaterRadius", L"Heater radius \u00D7", false, 1, 50, L""},
 };
 
-Extras g_extras;
-bool g_client;
-int g_potions;
+OptionState g_optionState;
 
 bool HostOnly(int id) {
     switch (id) {
     case O_GOD:
-        return !(g_potions & 1 << POTION_GOD);
+        return !(g_optionState.potions & 1 << POTION_GOD);
     case O_INVISIBLE:
-        return !(g_potions & 1 << POTION_INVISIBLE);
+        return !(g_optionState.potions & 1 << POTION_INVISIBLE);
     case O_TAKE:
     case O_MACHINE:
     case O_WEAR:
@@ -67,9 +65,9 @@ bool HostOnly(int id) {
 }
 
 Extras ActiveExtras() {
-    Extras x = g_extras;
-    x.guest = g_client;
-    if (!g_client)
+    Extras x = g_optionState.values;
+    x.guest = g_optionState.client;
+    if (!g_optionState.client)
         return x;
     for (int i = 0; i < OPTIONS; i++)
         if (HostOnly(i))
@@ -78,9 +76,6 @@ Extras ActiveExtras() {
         x.v[O_WEATHER] = WEATHER_GAME;
     return x;
 }
-
-bool g_extrasRun;
-bool g_filling;
 
 double OptionValue(const Option& o) {
     if (o.check)
@@ -107,26 +102,26 @@ std::wstring NumberText(double v) {
 }
 
 void ShowOption(const Option& o, double v) {
-    g_filling = true;
+    g_optionState.filling = true;
     if (o.check)
         SendMessageW(o.h, BM_SETCHECK, v != 0 ? BST_CHECKED : BST_UNCHECKED, 0);
     else if (o.List())
         SendMessageW(o.h, CB_SETCURSEL, (WPARAM)v, 0);
     else
         SetWindowTextW(o.h, NumberText(v).c_str());
-    g_filling = false;
+    g_optionState.filling = false;
 }
 
 void ReadOptions() {
     for (auto& o : g_options) {
-        g_extras.v[o.id] = OptionValue(o);
-        if (g_extras.On(o.id))
-            g_extrasRun = true;
+        g_optionState.values.v[o.id] = OptionValue(o);
+        if (g_optionState.values.On(o.id))
+            g_optionState.running = true;
     }
 }
 
 void UpdateExtras() {
-    if (!g_extrasRun)
+    if (!g_optionState.running)
         return;
     Extras x = ActiveExtras();
     bool any = false;
@@ -135,14 +130,14 @@ void UpdateExtras() {
     if (any)
         RunOnMain([&] { MT_Extras(x); }, 1000);
     else if (RunOnMain([] { MT_ExtrasOff(); }, 1000))
-        g_extrasRun = false;
+        g_optionState.running = false;
 }
 
 void FillWeather(HWND h) {
     int sel = (int)SendMessageW(h, CB_GETCURSEL, 0, 0);
     SendMessageW(h, CB_RESETCONTENT, 0, 0);
     for (const wchar_t* t : {L"As in game", L"Always clear", L"Always rain",
-                             g_client ? L"Always blizzard (host only)" : L"Always blizzard"})
+                             g_optionState.client ? L"Always blizzard (host only)" : L"Always blizzard"})
         SendMessageW(h, CB_ADDSTRING, 0, (LPARAM)T(t));
     SendMessageW(h, CB_SETCURSEL, std::max(sel, 0), 0);
 }

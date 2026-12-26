@@ -72,33 +72,32 @@ std::wstring MT_KillAllZombies(bool headshots) {
            (attacker ? T(L" (credited to you).") : T(L" (could not be credited to you)."));
 }
 
-Held g_areas, g_nights, g_weakPoints;
-void (*pFieldSet)(Il2CppObject*, void*, void*);
+CalmState g_calm;
 
 static void SetWeakPoints(Il2CppObject* clock, Il2CppObject* points) {
     Il2CppObject** p = (Il2CppObject**)FieldPtr(clock, "_weakPoints");
     void* f = nullptr;
     for (Il2CppClass* k = il2cpp_object_get_class(clock); k && !f; k = il2cpp_class_get_parent(k))
         f = il2cpp_class_get_field_from_name(k, "_weakPoints");
-    if (pFieldSet && f)
-        pFieldSet(clock, f, points);
+    if (g_il2cpp.setField && f)
+        g_il2cpp.setField(clock, f, points);
     else if (p)
         *p = points;
 }
 
 void UpdateCalm(bool on) {
-    for (Il2CppObject* a : HeldObjects(g_areas, "ChaseAreaActivator", 2000))
+    for (Il2CppObject* a : HeldObjects(g_calm.areas, "ChaseAreaActivator", 2000))
         SetField<float>(a, "distanceToActivateArea", on ? 0 : Original<float>(a, "distanceToActivateArea"));
     if (!on) {
-        if (g_weakPoints.objects.size() == 2 && Alive(g_weakPoints.objects[0]) &&
-            !FieldObj(g_weakPoints.objects[0], "_weakPoints"))
-            SetWeakPoints(g_weakPoints.objects[0], g_weakPoints.objects[1]);
-        g_weakPoints.Clear();
-        g_areas.Clear();
-        g_nights.Clear();
+        if (g_calm.weakPoints.objects.size() == 2 && Alive(g_calm.weakPoints.objects[0]) &&
+            !FieldObj(g_calm.weakPoints.objects[0], "_weakPoints"))
+            SetWeakPoints(g_calm.weakPoints.objects[0], g_calm.weakPoints.objects[1]);
+        g_calm.weakPoints.Clear();
+        g_calm.areas.Clear();
+        g_calm.nights.Clear();
         return;
     }
-    for (Il2CppObject* c : HeldObjects(g_clock, "DayAndNightTimeMenager", 2000)) {
+    for (Il2CppObject* c : HeldObjects(g_time.clocks, "DayAndNightTimeMenager", 2000)) {
         if (!FieldPtr(c, "_weakPoints")) {
             LogOnce("weak points not found");
             continue;
@@ -106,11 +105,11 @@ void UpdateCalm(bool on) {
         if (!BoolCall(c, "get_HasStateAuthority"))
             return;
         if (Il2CppObject* points = FieldObj(c, "_weakPoints")) {
-            g_weakPoints.Set({c, points});
+            g_calm.weakPoints.Set({c, points});
             SetWeakPoints(c, nullptr);
         }
     }
-    for (Il2CppObject* n : HeldObjects(g_nights, "VehicleCombatManager", 2000)) {
+    for (Il2CppObject* n : HeldObjects(g_calm.nights, "VehicleCombatManager", 2000)) {
         int32_t* wave = (int32_t*)FieldPtr(n, "currentWaveStatus");  // 3 = waiting for the night, 4 = over
         if (wave && *wave < 3)
             CallByName(n, "StopNight");  // an attack is going on: no more waves

@@ -63,4 +63,14 @@ typedef void Il2CppArray;
 IL2CPP_FUNCS(IL2CPP_DECL)
 #undef IL2CPP_DECL
 
+// Functions the trainer can do without, null if the game does not have them
+struct OptionalIl2Cpp {
+    uintptr_t (*handleNew)(Il2CppObject*, bool) = nullptr;
+    void (*handleFree)(uintptr_t) = nullptr;
+    void (*setField)(Il2CppObject*, void*, void*) = nullptr;
+};
+
+extern OptionalIl2Cpp g_il2cpp;
+
 bool il2cpp_load_api(HMODULE gameAssembly, char* missingOut, size_t missingLen);
+void LoadOptionalIl2Cpp(HMODULE gameAssembly);

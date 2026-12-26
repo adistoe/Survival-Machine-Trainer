@@ -2,8 +2,6 @@
 #pragma once
 #include "unity/il2cpp_api.h"
 
-extern bool g_findActive;  // inventory table restricted to the locations of an item
-
 int SelColl();
 int SelStack();
 void ShowItemsOf();

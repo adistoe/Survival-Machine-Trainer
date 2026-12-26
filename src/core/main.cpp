@@ -15,13 +15,12 @@
 #include "unity/scene.h"
 
 static HANDLE g_uiThread;
-static DWORD g_uiThreadId;
 
 extern "C" __declspec(dllexport) bool CoreStart(LoaderApi* api) {
     if (!api || api->version != SMTRAINER_LOADER_API_VERSION)
         return false;
-    g_api = api;
-    swprintf(g_logPath, MAX_PATH, L"%lsSMTrainer.log", api->dir);
+    g_app.loader = api;
+    swprintf(g_app.logPath, MAX_PATH, L"%lsSMTrainer.log", api->dir);
     Log("Editor %ls started", VERSION);
     FindSettings(api->dir);
     HMODULE ga = GetModuleHandleW(L"GameAssembly.dll");
@@ -32,11 +31,9 @@ extern "C" __declspec(dllexport) bool CoreStart(LoaderApi* api) {
                     MB_ICONERROR | MB_TOPMOST);
         return false;
     }
-    pHandleNew = (decltype(pHandleNew))(void*)GetProcAddress(ga, "il2cpp_gchandle_new");
-    pFieldSet = (decltype(pFieldSet))(void*)GetProcAddress(ga, "il2cpp_field_set_value_object");
-    pHandleFree = (decltype(pHandleFree))(void*)GetProcAddress(ga, "il2cpp_gchandle_free");
+    LoadOptionalIl2Cpp(ga);
     HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    g_uiThread = CreateThread(nullptr, 0, UiThread, ready, 0, &g_uiThreadId);
+    g_uiThread = CreateThread(nullptr, 0, UiThread, ready, 0, nullptr);
     WaitForSingleObject(ready, 10000);
     CloseHandle(ready);
     return g_uiThread != nullptr;
@@ -45,7 +42,7 @@ extern "C" __declspec(dllexport) bool CoreStart(LoaderApi* api) {
 extern "C" __declspec(dllexport) bool CoreStop() {
     if (!g_uiThread)
         return true;
-    PostMessageW(g_wnd, WM_TRAINER_STOP, 0, 0);
+    PostMessageW(g_window.main, WM_TRAINER_STOP, 0, 0);
     if (WaitForSingleObject(g_uiThread, 30000) != WAIT_OBJECT_0) {
         Log("Editor not responding, old version stays in memory");
         return false;
@@ -58,7 +55,7 @@ extern "C" __declspec(dllexport) bool CoreStop() {
 
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
-        g_self = inst;
+        g_app.instance = inst;
         DisableThreadLibraryCalls(inst);
     }
     return TRUE;

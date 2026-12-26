@@ -14,7 +14,7 @@
 #include "unity/il2cpp_api.h"
 #include "unity/scene.h"
 
-static bool g_godOn, g_invisibleOn;
+PlayerChanges g_playerChanges;
 
 void UpdateHealth(Extras x) {
     Il2CppObject* h = Player(P_HEALTH);
@@ -27,21 +27,21 @@ void UpdateHealth(Extras x) {
     if (x.On(O_GOD)) {
         if (!BoolCall(h, "get_Invincible"))
             SetBool(h, "set_Invincible", true);
-        g_godOn = true;
+        g_playerChanges.god = true;
         float cur = HealthVal(h, "get_HealthValue"), mx = HealthVal(h, "get_MaxHealthValue");
         if (cur > 0 && mx > 0 && cur < mx * 0.99f)
             CallByName(h, "HealToFull");  // hunger and similar effects
-    } else if (g_godOn) {
+    } else if (g_playerChanges.god) {
         SetBool(h, "set_Invincible", false);
-        g_godOn = false;
+        g_playerChanges.god = false;
     }
 
-    if (x.On(O_INVISIBLE) ? !BoolCall(h, "get_Invisible") : g_invisibleOn) {
+    if (x.On(O_INVISIBLE) ? !BoolCall(h, "get_Invisible") : g_playerChanges.invisible) {
         SetBool(h, "set_Invisible", x.On(O_INVISIBLE));  // enemies ignore the player
         if (Il2CppObject* s = Player(P_SKIN))
             SetBool(s, "SetInvisible", x.On(O_INVISIBLE));  // look of the potion
     }
-    g_invisibleOn = x.On(O_INVISIBLE);
+    g_playerChanges.invisible = x.On(O_INVISIBLE);
 }
 
 void UpdateStamina() {
@@ -132,24 +132,20 @@ void UpdateSpeed(const Extras& x) {
 }
 
 // Speed of the glider. The lowest speed stays, so that braking still works.
-static bool g_glideOn;
-
 void UpdateGlider(const Extras& x) {
-    if (!x.On(O_GLIDE) && !g_glideOn)
+    if (!x.On(O_GLIDE) && !g_playerChanges.glider)
         return;
     Il2CppObject* g = Ability("GliderAbility");
     if (!g)
         return;
     for (const char* f : {"basicSpeed", "maxSpeed"})
         SetField<float>(g, f, Original<float>(g, f) * x.v[O_GLIDE]);
-    g_glideOn = x.On(O_GLIDE);
+    g_playerChanges.glider = x.On(O_GLIDE);
 }
 
 // The game adds up all modifiers of a character (buffs, equipment). One more entry of our own changes damage and wear
 // for the local player only. Values of StatType in the game:
 enum { STAT_DAMAGE = 0, STAT_DURABILITY = 6, STAT_DAMAGE_REDUCTION = 13 };
-
-std::map<int, Il2CppObject*> g_modifiers;
 
 static void SetModifier(int stat, bool on, float value) {
     Il2CppObject* s = Player(P_SCALING);
@@ -162,13 +158,13 @@ static void SetModifier(int stat, bool on, float value) {
         return;
     }
     std::vector<Il2CppObject*> items = ListItems(list);
-    Il2CppObject* mine = g_modifiers.count(stat) ? g_modifiers[stat] : nullptr;
+    Il2CppObject* mine = g_playerChanges.modifiers.count(stat) ? g_playerChanges.modifiers[stat] : nullptr;
     bool present = mine && std::find(items.begin(), items.end(), mine) != items.end();
     Il2CppClass* k = il2cpp_object_get_class(s);
     if (!on) {
         if (present)
             Call(FindMethodPrefix(k, "RemoveModifier", {"StatType", "ModifierData"}), s, {&stat, mine});
-        g_modifiers.erase(stat);
+        g_playerChanges.modifiers.erase(stat);
         return;
     }
     if (!present) {
@@ -191,7 +187,7 @@ static void SetModifier(int stat, bool on, float value) {
         Call(add, s, {&stat, mine}, &ok);
         if (!ok)
             return;
-        g_modifiers[stat] = mine;
+        g_playerChanges.modifiers[stat] = mine;
     }
     *(float*)FieldPtr(mine, "Value") = value;
 }

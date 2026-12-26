@@ -11,13 +11,12 @@
 #include "unity/il2cpp_api.h"
 #include "unity/scene.h"
 
-Held g_clock;
-FrozenTime g_frozen;
+TimeState g_time;
 
 void UpdateTime() {
-    std::vector<Il2CppObject*> clocks = HeldObjects(g_clock, "DayAndNightTimeMenager", 2000);
+    std::vector<Il2CppObject*> clocks = HeldObjects(g_time.clocks, "DayAndNightTimeMenager", 2000);
     if (clocks.empty()) {
-        g_frozen = {};
+        g_time.frozen = {};
         return;
     }
     Il2CppObject* c = clocks[0];
@@ -29,12 +28,14 @@ void UpdateTime() {
     }
     if (!BoolCall(c, "get_HasStateAuthority"))
         return;
-    const uint64_t ticks = ~0ULL >> 2, now = *time & ticks, kept = g_frozen.time & ticks, tenMinutes = 6000000000ULL;
+    const uint64_t ticks = ~0ULL >> 2, now = *time & ticks, kept = g_time.frozen.time & ticks,
+                   tenMinutes = 6000000000ULL;
     // Jumps made by the game count, and day or night that has just begun is kept instead of starting again and again
-    if (g_frozen.clock != c || g_frozen.stage != *stage || (now > kept ? now - kept : kept - now) > tenMinutes)
-        g_frozen = {c, *time, *stage};
+    if (g_time.frozen.clock != c || g_time.frozen.stage != *stage ||
+        (now > kept ? now - kept : kept - now) > tenMinutes)
+        g_time.frozen = {c, *time, *stage};
     else
-        *time = g_frozen.time;
+        *time = g_time.frozen.time;
 }
 
 // Moves the clock to the day, the dusk or the night: shortly after its beginning or to its middle. As in the game
@@ -45,7 +46,7 @@ std::wstring MT_SetTime(int to, bool middle) {
     std::string err;
     if (!InitApi(err))
         return W(err);
-    std::vector<Il2CppObject*> clocks = HeldObjects(g_clock, "DayAndNightTimeMenager", 0);
+    std::vector<Il2CppObject*> clocks = HeldObjects(g_time.clocks, "DayAndNightTimeMenager", 0);
     if (clocks.empty())
         return T(L"Player not found. Load a save first.");
     Il2CppObject* c = clocks[0];
@@ -72,6 +73,6 @@ std::wstring MT_SetTime(int to, bool middle) {
     } else if (target <= now)
         target += full;
     *time = (*time & ~ticks) | (uint64_t)target;
-    g_frozen = {};  // a frozen clock stays at the new time
+    g_time.frozen = {};  // a frozen clock stays at the new time
     return T(L"The time of day was changed.");
 }

@@ -31,7 +31,7 @@ static Il2CppObject* Fake() {
 }
 
 static void AddInventory(const wchar_t* inventory, const wchar_t* section, int count) {
-    g_colls.push_back({Fake(), std::wstring(inventory) + L" " + section, inventory, section, count});
+    g_data.collections.push_back({Fake(), std::wstring(inventory) + L" " + section, inventory, section, count});
 }
 
 static void InventData() {
@@ -50,13 +50,13 @@ static void InventData() {
     for (int i = 0; i < 12; i++)
         AddInventory(storage.c_str(), L"Default", i);
 
-    g_stacks = {{Fake(), L"Steel Pickaxe", L"_Tools_Pickaxe_Tier_3", 1, 300, 300},
-                {Fake(), L"Sword", L"_Weapon_Sword_Tier_2", 1, 225, 225},
-                {Fake(), L"Steel Axe", L"_Tools_Axe_Tier_3", 1, 276, 300},
-                {Fake(), L"Pistol 1911", L"_Weapon_Revolver_1911", 1, 180, 240},
-                {Fake(), L"Rocket Launcher", L"_Weapon_RocketLauncher", 1, 2, 4},
-                {Fake(), L"Berry Jam", L"Berry_Jam", 24},
-                {Fake(), L"Rocket", L"_Ammo_Rocket", 8}};
+    g_data.stacks = {{Fake(), L"Steel Pickaxe", L"_Tools_Pickaxe_Tier_3", 1, 300, 300},
+                     {Fake(), L"Sword", L"_Weapon_Sword_Tier_2", 1, 225, 225},
+                     {Fake(), L"Steel Axe", L"_Tools_Axe_Tier_3", 1, 276, 300},
+                     {Fake(), L"Pistol 1911", L"_Weapon_Revolver_1911", 1, 180, 240},
+                     {Fake(), L"Rocket Launcher", L"_Weapon_RocketLauncher", 1, 2, 4},
+                     {Fake(), L"Berry Jam", L"Berry_Jam", 24},
+                     {Fake(), L"Rocket", L"_Ammo_Rocket", 8}};
 
     const std::pair<const wchar_t*, const wchar_t*> items[] = {{L"Apple", L"_Material_Apple"},
                                                                {L"Apple Pie", L"Apple_Pie"},
@@ -75,16 +75,16 @@ static void InventData() {
                                                                {L"Rug", L"_Basic_Rug"},
                                                                {L"Sword", L"_Weapon_Sword_Tier_2"}};
     for (auto& i : items)
-        g_defs.push_back({Fake(), i.first, i.second});
+        g_data.definitions.push_back({Fake(), i.first, i.second});
 }
 
 static void Fill() {
     ApplyUiLanguage(true);
     InventData();
     FillColls();
-    SelectRow(g_tColls, 4);
+    SelectRow(g_tables.inventories, 4);
     FillItems();
-    SelectRow(g_tItems, 2);
+    SelectRow(g_tables.items, 2);
     FillDefs();
     ShowAmount();
     ShowItemsOf();
@@ -114,14 +114,14 @@ static LRESULT CALLBACK DemoProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 
 static bool SavePicture(const std::wstring& path) {
     RECT c;
-    GetClientRect(g_wnd, &c);
+    GetClientRect(g_window.main, &c);
     HDC s = GetDC(nullptr), m = CreateCompatibleDC(s);
     BITMAPINFO bi{};
     bi.bmiHeader = {sizeof(BITMAPINFOHEADER), c.right, -c.bottom, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
     void* bits;
     HBITMAP b = CreateDIBSection(s, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
     SelectObject(m, b);
-    PrintWindow(g_wnd, m, PW_CLIENTONLY | RENDER_FULL_CONTENT);
+    PrintWindow(g_window.main, m, PW_CLIENTONLY | RENDER_FULL_CONTENT);
     GdiFlush();
     FILE* f = _wfopen(path.c_str(), L"wb");
     if (!f)
@@ -146,9 +146,9 @@ int wmain(int n, wchar_t** a) {
     static LoaderApi api{};
     api.version = SMTRAINER_LOADER_API_VERSION;
     api.RunOnMain = [](void (*)(void*), void*, uint32_t) { return false; };
-    g_api = &api;
-    g_self = GetModuleHandleW(nullptr);
-    swprintf(g_logPath, MAX_PATH, L"%ls\\SMTrainer.log", folder.c_str());
+    g_app.loader = &api;
+    g_app.instance = GetModuleHandleW(nullptr);
+    swprintf(g_app.logPath, MAX_PATH, L"%ls\\SMTrainer.log", folder.c_str());
     FindSettings((folder + L"\\").c_str());
     g_uiDe = std::wstring(a[4]) == L"de";
 
@@ -156,12 +156,14 @@ int wmain(int n, wchar_t** a) {
     CreateThread(nullptr, 0, UiThread, ready, 0, nullptr);
     if (WaitForSingleObject(ready, 10000) != WAIT_OBJECT_0)
         return 2;
-    g_old = (WNDPROC)SetWindowLongPtrW(g_wnd, GWLP_WNDPROC, (LONG_PTR)DemoProc);
+    g_old = (WNDPROC)SetWindowLongPtrW(g_window.main, GWLP_WNDPROC, (LONG_PTR)DemoProc);
     RECT r{0, 0, _wtoi(a[2]), _wtoi(a[3])};
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-    SetWindowPos(g_wnd, nullptr, -20000, -20000, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
-    SendMessageW(g_wnd, WM_FILL, 0, 0);
-    RedrawWindow(g_wnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW);
+    SetWindowPos(g_window.main, nullptr, -20000, -20000, r.right - r.left, r.bottom - r.top,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+    SendMessageW(g_window.main, WM_FILL, 0, 0);
+    RedrawWindow(g_window.main, nullptr, nullptr,
+                 RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW);
     Sleep(1000);  // until the redrawn content is on the screen
     const bool ok = SavePicture(folder + L"\\shot.bmp");
     fflush(stdout);

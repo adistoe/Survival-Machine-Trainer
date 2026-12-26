@@ -8,19 +8,7 @@
 #include "unity/il2cpp_api.h"
 #include "unity/scene.h"
 
-struct Storm {
-    float start, end;
-    int32_t forced;
-
-    bool operator==(const Storm& s) const {
-        return std::fabs(start - s.start) < 0.1f && std::fabs(end - s.end) < 0.1f && !forced == !s.forced;
-    }
-};
-
-Held g_weather;
-static bool g_stormOn;
-int g_weatherNow;
-static Storm g_stormSet, g_stormOriginal;
+WeatherState g_weatherState;
 
 static void SetStorm(Il2CppObject* w, Storm s) {
     Il2CppClass* k = il2cpp_object_get_class(w);
@@ -49,35 +37,35 @@ static void FinishWeatherChange(Il2CppObject* w) {
 }
 
 void UpdateWeather(int weather) {
-    for (Il2CppObject* w : HeldObjects(g_weather, "WeatherManager", 2000)) {
+    for (Il2CppObject* w : HeldObjects(g_weatherState.managers, "WeatherManager", 2000)) {
         uint8_t *rain = (uint8_t*)FieldPtr(w, "_rainActive"), *keep = (uint8_t*)FieldPtr(w, "_rainForced"),
                 *blizzard = (uint8_t*)FieldPtr(w, "_blizzardActive");
         if (!rain || !keep || !blizzard) {
             LogOnce("weather not found");
             continue;
         }
-        bool changed = weather != g_weatherNow;
+        bool changed = weather != g_weatherState.current;
         if (BoolCall(w, "get_HasStateAuthority")) {
             Il2CppObject* f = CallByName(w, "get__isForced");
             Storm now{HealthVal(w, "get_stormStartMinute"), HealthVal(w, "get_stormEndMinute"),
                       f ? *(int32_t*)il2cpp_object_unbox(f) : 0};
-            bool ours = g_stormOn && now == g_stormSet;
+            bool ours = g_weatherState.stormOn && now == g_weatherState.stormSet;
             if (weather == WEATHER_GAME) {
                 if (ours)
-                    SetStorm(w, g_stormOriginal);
+                    SetStorm(w, g_weatherState.stormOriginal);
             } else {
                 if (!ours) {  // also the new times that the game picks every day
-                    if (g_stormOn && !now.forced == !g_stormSet.forced)
-                        now.forced = g_stormOriginal.forced;
-                    g_stormOriginal = now;
+                    if (g_weatherState.stormOn && !now.forced == !g_weatherState.stormSet.forced)
+                        now.forced = g_weatherState.stormOriginal.forced;
+                    g_weatherState.stormOriginal = now;
                 }
                 const Storm set = weather == WEATHER_BLIZZARD ? Storm{0, 10000, 1} : Storm{-1, -1, 0};
-                if (!ours || !(g_stormSet == set)) {
+                if (!ours || !(g_weatherState.stormSet == set)) {
                     SetStorm(w, set);
                     changed = true;
                 }
-                g_stormSet = set;
-                g_stormOn = true;
+                g_weatherState.stormSet = set;
+                g_weatherState.stormOn = true;
             }
         }
         *keep = weather != WEATHER_GAME;
@@ -90,9 +78,9 @@ void UpdateWeather(int weather) {
             CallByName(w, "EnableRain");
         FinishWeatherChange(w);
     }
-    g_weatherNow = weather;
+    g_weatherState.current = weather;
     if (weather == WEATHER_GAME) {
-        g_stormOn = false;
-        g_weather.Clear();
+        g_weatherState.stormOn = false;
+        g_weatherState.managers.Clear();
     }
 }
