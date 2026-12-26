@@ -6,9 +6,9 @@
 #include <string>
 #include <cwchar>
 
-static const wchar_t* GAME_EXE = L"SurvivalMachine.exe";
-static const wchar_t* LOADER_DLL = L"SMTrainerLoader.dll";
-static const wchar_t* CORE_DLL = L"SMTrainerCore.dll";
+static const wchar_t* const GAME_EXE = L"SurvivalMachine.exe";
+static const wchar_t* const LOADER_DLL = L"SMTrainerLoader.dll";
+static const wchar_t* const CORE_DLL = L"SMTrainerCore.dll";
 
 static void Msg(const wchar_t* text, UINT icon) {
     MessageBoxW(nullptr, text, L"Survival Machine Trainer", icon | MB_OK);
@@ -44,66 +44,40 @@ static bool HasModule(DWORD pid, const wchar_t* name) {
     return found;
 }
 
-int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
-    DWORD pid = FindProcess();
-    if (!pid) {
-        Msg(L"Survival Machine is not running.\n\nStart the game first, load a save and then start the trainer.",
-            MB_ICONINFORMATION);
-        return 1;
-    }
-
-    // Old version (0.1.0/0.2.0) loaded directly? It cannot be replaced.
-    if (HasModule(pid, CORE_DLL)) {
-        Msg(L"An old version of the editor is still running in the game.\n\nQuit Survival Machine completely once and start it again. "
-            L"From this version on, updates can be loaded without restarting.",
-            MB_ICONINFORMATION);
-        return 1;
-    }
-
-    // Loader already in the game? Then reload the editor (a new version is picked up automatically).
-    if (HasModule(pid, LOADER_DLL)) {
-        wchar_t name[64];
-        swprintf(name, 64, L"Local\\SMTrainerReload_%lu", pid);
-        HANDLE ev = OpenEventW(EVENT_MODIFY_STATE, FALSE, name);
-        if (ev) {
-            SetEvent(ev);
-            CloseHandle(ev);
-            return 0;
-        }
+// Asks the loader in the game to load the editor again (a new version is picked up automatically).
+static int Reload(DWORD pid) {
+    wchar_t name[64];
+    swprintf(name, 64, L"Local\\SMTrainerReload_%lu", pid);
+    HANDLE ev = OpenEventW(EVENT_MODIFY_STATE, FALSE, name);
+    if (!ev) {
         Msg(L"The editor is loaded but not responding. Restart the game if this persists.", MB_ICONWARNING);
         return 1;
     }
+    SetEvent(ev);
+    CloseHandle(ev);
+    return 0;
+}
 
-    wchar_t path[MAX_PATH];
-    GetModuleFileNameW(nullptr, path, MAX_PATH);
-    wchar_t* slash = wcsrchr(path, L'\\');
-    if (!slash)
-        return 1;
-    wcscpy(slash + 1, CORE_DLL);
-    if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) {
-        Msg(L"SMTrainerCore.dll is missing. It must be in the same folder as SMTrainer.exe.", MB_ICONERROR);
-        return 1;
-    }
-    wcscpy(slash + 1, LOADER_DLL);
-    if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) {
-        Msg(L"SMTrainerLoader.dll is missing. It must be in the same folder as SMTrainer.exe.", MB_ICONERROR);
-        return 1;
-    }
+// Path of a file next to SMTrainer.exe, empty with a message if it is missing
+static std::wstring FindFile(const wchar_t* name) {
+    wchar_t self[MAX_PATH];
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    std::wstring path = self;
+    path = path.substr(0, path.rfind(L'\\') + 1) + name;
+    if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES)
+        return path;
+    Msg((std::wstring(name) + L" is missing. It must be in the same folder as SMTrainer.exe.").c_str(), MB_ICONERROR);
+    return L"";
+}
 
-    HANDLE proc = OpenProcess(PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION |
-                                  PROCESS_VM_WRITE | PROCESS_VM_READ,
-                              FALSE, pid);
-    if (!proc) {
-        Msg(L"No access to the game. Is it running as administrator? Then start the trainer as administrator too.",
-            MB_ICONERROR);
-        return 1;
-    }
-
-    size_t bytes = (wcslen(path) + 1) * sizeof(wchar_t);
+// Lets a new thread of the process load the DLL.
+static bool LoadInto(HANDLE proc, const std::wstring& dll) {
+    size_t bytes = (dll.size() + 1) * sizeof(wchar_t);
     void* remote = VirtualAllocEx(proc, nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-    bool ok = remote && WriteProcessMemory(proc, remote, path, bytes, nullptr);
+    if (!remote)
+        return false;
     HANDLE th = nullptr;
-    if (ok) {
+    if (WriteProcessMemory(proc, remote, dll.c_str(), bytes, nullptr)) {
         auto loadLib = (LPTHREAD_START_ROUTINE)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW");
         th = CreateRemoteThread(proc, nullptr, 0, loadLib, remote, 0, nullptr);
     }
@@ -113,13 +87,44 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         GetExitCodeThread(th, &code);
         CloseHandle(th);
     }
-    if (remote)
-        VirtualFreeEx(proc, remote, 0, MEM_RELEASE);
-    CloseHandle(proc);
+    VirtualFreeEx(proc, remote, 0, MEM_RELEASE);
+    return code != 0;
+}
 
-    if (!th || code == 0) {
-        Msg(L"The trainer could not be loaded.\nAn antivirus program may be blocking it.", MB_ICONERROR);
+static int Attach(DWORD pid) {
+    if (FindFile(CORE_DLL).empty())
+        return 1;
+    const std::wstring loader = FindFile(LOADER_DLL);
+    if (loader.empty())
+        return 1;
+    HANDLE proc = OpenProcess(PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION |
+                                  PROCESS_VM_WRITE | PROCESS_VM_READ,
+                              FALSE, pid);
+    if (!proc) {
+        Msg(L"No access to the game. Is it running as administrator? Then start the trainer as administrator too.",
+            MB_ICONERROR);
         return 1;
     }
-    return 0;
+    const bool loaded = LoadInto(proc, loader);
+    CloseHandle(proc);
+    if (!loaded)
+        Msg(L"The trainer could not be loaded.\nAn antivirus program may be blocking it.", MB_ICONERROR);
+    return loaded ? 0 : 1;
+}
+
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
+    DWORD pid = FindProcess();
+    if (!pid) {
+        Msg(L"Survival Machine is not running.\n\nStart the game first, load a save and then start the trainer.",
+            MB_ICONINFORMATION);
+        return 1;
+    }
+    // Old version (0.1.0/0.2.0) loaded directly? It cannot be replaced.
+    if (HasModule(pid, CORE_DLL)) {
+        Msg(L"An old version of the editor is still running in the game.\n\nQuit Survival Machine completely once and start it again. "
+            L"From this version on, updates can be loaded without restarting.",
+            MB_ICONINFORMATION);
+        return 1;
+    }
+    return HasModule(pid, LOADER_DLL) ? Reload(pid) : Attach(pid);
 }
