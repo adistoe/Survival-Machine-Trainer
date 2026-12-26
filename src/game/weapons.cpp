@@ -1,0 +1,120 @@
+#include "game/weapons.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "game/options.h"
+#include "game/player.h"
+#include "game/tweaks.h"
+#include "unity/il2cpp.h"
+#include "unity/il2cpp_api.h"
+#include "unity/scene.h"
+
+Held g_weapons;
+static std::map<std::wstring, int32_t> g_projectiles;  // name of the prefab, its own type
+
+static void SetHeadshot(Il2CppObject* weapon, bool on) {
+    SetField<int32_t>(weapon, "m_DamageType", on ? (int32_t)HIT_HEADSHOT : Original<int32_t>(weapon, "m_DamageType"));
+    SetField<float>(weapon, "m_CriticalHitChance", on ? -1e6 : Original<float>(weapon, "m_CriticalHitChance"));
+}
+
+static void SetProjectiles(bool on) {
+    Il2CppClass* k = FindClass("Opsive", "TrajectoryObject");
+    const MethodInfo* all =
+        k && g_classes.resources ? FindMethod(g_classes.resources, "FindObjectsOfTypeAll", 1, {"Type"}) : nullptr;
+    if (!all) {
+        LogOnce("projectiles not found");
+        return;
+    }
+    for (Il2CppObject* o : ListItems(Call(all, nullptr, {TypeObject(k)}))) {
+        std::wstring name = UnityName(o);
+        auto it = g_projectiles.find(name.substr(0, name.find(L"(Clone)")));
+        int32_t* type = (int32_t*)FieldPtr(o, "m_DamageType");
+        if (type && it != g_projectiles.end())
+            *type = on ? HIT_HEADSHOT : it->second;
+    }
+}
+
+void UpdateHeadshots(bool on) {
+    if (!on) {
+        for (Il2CppObject* w : g_weapons.objects)
+            if (Alive(w))
+                SetHeadshot(w, false);
+        if (!g_projectiles.empty())
+            SetProjectiles(false);
+        g_projectiles.clear();
+        g_weapons.Clear();
+        return;
+    }
+    Il2CppObject* move = Player(P_MOVE);
+    if (!move)
+        return;
+    const bool search = g_weapons.Old(2000);
+    if (search) {
+        Il2CppObject* go = CallByName(move, "get_gameObject");
+        const MethodInfo* get =
+            g_classes.gameObject ? FindMethod(g_classes.gameObject, "GetComponentsInChildren", 2, {"Type", "Boolean"})
+                                 : nullptr;
+        if (!go || !get) {
+            LogOnce("weapons not found");
+            return;
+        }
+        std::vector<Il2CppObject*> mine;
+        bool inactive = true;  // weapons that are not in the hand
+        for (const char* kind : {"ShootableWeapon", "MeleeWeapon"})
+            if (Il2CppClass* k = FindClass("Opsive", kind))
+                for (Il2CppObject* w : ListItems(Call(get, go, {TypeObject(k), &inactive})))
+                    mine.push_back(w);
+        for (Il2CppObject* w : g_weapons.objects)  // no longer ours
+            if (Alive(w) && std::find(mine.begin(), mine.end(), w) == mine.end())
+                SetHeadshot(w, false);
+        g_weapons.Set(mine);
+    }
+    bool fresh = false;
+    for (Il2CppObject* w : g_weapons.objects) {
+        if (!Alive(w))
+            continue;
+        SetHeadshot(w, true);
+        Il2CppObject* prefab = search ? FieldObj(w, "m_Projectile") : nullptr;
+        if (!prefab || !Alive(prefab))
+            continue;
+        Il2CppObject* p = Component(prefab, "Opsive", "TrajectoryObject");
+        int32_t* type = (int32_t*)FieldPtr(p, "m_DamageType");
+        if (!type || *type == HIT_HEADSHOT)
+            continue;
+        g_projectiles.insert({UnityName(prefab), *type});
+        fresh = true;
+    }
+    if (fresh)
+        SetProjectiles(true);
+}
+
+void UpdateReload(const Extras& x) {
+    static DWORD since;
+    Il2CppObject* r = Ability("Reload");
+    if (!r || !BoolCall(r, "get_IsActive")) {
+        since = 0;
+        return;
+    }
+    DWORD now = GetTickCount() | 1;
+    if (!since)
+        since = now;
+    bool* started = (bool*)FieldPtr(r, "_animationStarted");
+    float* duration = (float*)FieldPtr(r, "_reloadDuration");
+    if (!started || !duration) {
+        LogOnce("reload fields not found");
+        return;
+    }
+    if (!x.On(O_INSTANT) && (!*started || now - since < *duration * 1000 / x.v[O_RELOAD]))
+        return;
+    for (const char* step : {"OnItemReload", "OnItemReloadComplete"})
+        for (const char* slot : {"", "FirstSlot", "SecondSlot", "ThirdSlot"})
+            if (BoolCall(r, "get_IsActive"))
+                CallByName(r, (std::string(step) + slot).c_str());
+    since = 0;
+}

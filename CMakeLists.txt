@@ -21,7 +21,49 @@ add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wall>
 # Players only get the EXE and the two DLLs, so the runtime is linked statically.
 add_link_options(-static)
 
-add_library(SMTrainerCore SHARED src/core.cpp res/core.rc)
+set(CORE_SOURCES
+  src/core/app.cpp
+  src/core/main.cpp
+  src/core/settings.cpp
+  src/core/text.cpp
+  src/game/blueprints.cpp
+  src/game/diagnostics.cpp
+  src/game/durability.cpp
+  src/game/inventories.cpp
+  src/game/item_collections.cpp
+  src/game/item_names.cpp
+  src/game/localization.cpp
+  src/game/machine.cpp
+  src/game/options.cpp
+  src/game/player.cpp
+  src/game/player_options.cpp
+  src/game/potions.cpp
+  src/game/time_of_day.cpp
+  src/game/tweaks.cpp
+  src/game/weapons.cpp
+  src/game/weather.cpp
+  src/game/zombies.cpp
+  src/lang/lang.cpp
+  src/ui/actions.cpp
+  src/ui/controls.cpp
+  src/ui/create_controls.cpp
+  src/ui/drawing.cpp
+  src/ui/host.cpp
+  src/ui/inventory_tables.cpp
+  src/ui/language.cpp
+  src/ui/layout.cpp
+  src/ui/options.cpp
+  src/ui/panel.cpp
+  src/ui/refresh.cpp
+  src/ui/table.cpp
+  src/ui/theme.cpp
+  src/ui/window.cpp
+  src/unity/il2cpp.cpp
+  src/unity/il2cpp_api.cpp
+  src/unity/scene.cpp
+  res/core.rc)
+
+add_library(SMTrainerCore SHARED ${CORE_SOURCES})
 target_link_libraries(SMTrainerCore PRIVATE user32 gdi32)
 
 add_library(SMTrainerLoader SHARED src/loader/loader.cpp)

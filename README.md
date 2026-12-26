@@ -146,6 +146,19 @@ cmake --build --preset release
 
 The EXE and both DLLs are in `build/release`.
 
+### Source code
+
+| Folder | |
+| --- | --- |
+| `src/core` | Start and stop, log and settings |
+| `src/game` | Everything that reads or changes the game, one module per topic |
+| `src/ui` | The window: controls, tables, options, layout and drawing |
+| `src/unity` | Access to the classes and objects of the game through IL2CPP |
+| `src/lang` | Translations |
+| `src/loader` | The EXE and the DLL that load the trainer into the game |
+
+The code is formatted with `clang-format` (see `.clang-format`).
+
 ## License
 
 [GNU General Public License v3.0](LICENSE)
