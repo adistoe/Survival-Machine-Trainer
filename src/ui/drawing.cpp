@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <functional>
 #include <string>
 
 #include "game/options.h"
@@ -73,77 +74,92 @@ static std::wstring SectionSummary(int k) {
     return s;
 }
 
+static void FillShape(HDC dc, COLORREF fill, COLORREF border, const std::function<void()>& draw) {
+    HBRUSH brush = CreateSolidBrush(fill);
+    HPEN pen = CreatePen(PS_SOLID, 1, border);
+    HGDIOBJ oldBrush = SelectObject(dc, brush), oldPen = SelectObject(dc, pen);
+    draw();
+    SelectObject(dc, oldBrush);
+    SelectObject(dc, oldPen);
+    DeleteObject(brush);
+    DeleteObject(pen);
+}
+
+static void DrawHighlight(HDC dc, const RECT& r, COLORREF color) {
+    HBRUSH b = CreateSolidBrush(color);
+    HGDIOBJ ob = SelectObject(dc, b), op = SelectObject(dc, GetStockObject(NULL_PEN));
+    RoundRect(dc, r.left + S(4), r.top + S(4), r.right - S(4) + 1, r.bottom - S(4) + 1, S(10), S(10));
+    SelectObject(dc, ob);
+    SelectObject(dc, op);
+    DeleteObject(b);
+}
+
+// Points down for an open section and to the right for a folded one.
+static void DrawArrow(HDC dc, const RECT& r, bool open) {
+    const int cx = r.left + S(26), cy = (r.top + r.bottom) / 2, a = S(5);
+    const POINT down[] = {{cx - a, cy - a / 2}, {cx + a, cy - a / 2}, {cx, cy + a / 2 + 1}};
+    const POINT right[] = {{cx - a / 2, cy - a}, {cx - a / 2, cy + a}, {cx + a / 2 + 1, cy}};
+    FillShape(dc, C_MUTED, C_MUTED, [&] { Polygon(dc, open ? down : right, 3); });
+}
+
+static void DrawSectionTitle(HDC dc, const RECT& r, const wchar_t* text, int section, bool hot, bool down) {
+    if (hot || down)
+        DrawHighlight(dc, r, down ? C_DOWN : C_HOT);
+    DrawArrow(dc, r, g_layout.open[section]);
+    RECT t = r;
+    t.left += S(44);
+    SelectObject(dc, g_theme.sectionFont);
+    SetTextColor(dc, C_TEXT);
+    DrawTextW(dc, text, -1, &t, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    t.right -= S(20);
+    SelectObject(dc, g_theme.font);
+    SetTextColor(dc, C_MUTED);
+    DrawTextW(dc, SectionSummary(section).c_str(), -1, &t, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+}
+
+static bool IsMainAction(int id) {
+    return id == ID_SETAMOUNT || id == ID_ADD || id == ID_TELEPORT || id == ID_BLUEPRINTS || id == ID_SPAWN ||
+           id == ID_MACHINE || id == ID_KILLALL;
+}
+
+struct ButtonColors {
+    COLORREF fill, border, text;
+};
+
+static ButtonColors ColorsOf(bool main, bool off, bool hot, bool down) {
+    if (off)
+        return {C_BG, C_LINE, C_DISABLED};
+    if (main) {
+        COLORREF fill = down ? C_ACCENT_DOWN : hot ? C_ACCENT_HOT : C_ACCENT;
+        return {fill, fill, RGB(255, 255, 255)};
+    }
+    return {down ? C_DOWN : hot ? C_HOT : C_CARD, hot ? RGB(140, 170, 205) : RGB(200, 205, 212), C_TEXT};
+}
+
+static void DrawPushButton(HDC dc, const RECT& r, const wchar_t* text, bool bold, const ButtonColors& colors) {
+    FillShape(dc, colors.fill, colors.border, [&] { RoundRect(dc, r.left, r.top, r.right, r.bottom, S(12), S(12)); });
+    SelectObject(dc, bold ? g_theme.boldFont : g_theme.font);
+    SetTextColor(dc, colors.text);
+    RECT t = r;
+    InflateRect(&t, -S(6), 0);
+    DrawTextW(dc, text, -1, &t, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+}
+
 void DrawButton(DRAWITEMSTRUCT* d) {
-    int id = (int)d->CtlID;
-    HDC dc = d->hDC;
-    RECT r = d->rcItem;
-    bool down = d->itemState & ODS_SELECTED;
-    bool hot = g_window.hot == d->hwndItem, off = d->itemState & ODS_DISABLED;
+    const int id = (int)d->CtlID;
+    const HDC dc = d->hDC;
+    const RECT r = d->rcItem;
+    const bool down = d->itemState & ODS_SELECTED, off = d->itemState & ODS_DISABLED;
+    const bool hot = g_window.hot == d->hwndItem;
     wchar_t text[128] = L"";
     GetWindowTextW(d->hwndItem, text, 128);
     FillRect(dc, &r, g_controlGroups.onBackground.count(d->hwndItem) ? g_theme.backgroundBrush : g_theme.cardBrush);
     SetBkMode(dc, TRANSPARENT);
     if (id >= ID_SECTION && id < ID_SECTION + SECTIONS) {
-        int k = id - ID_SECTION;
-        if (hot || down) {
-            HBRUSH b = CreateSolidBrush(down ? C_DOWN : C_HOT);
-            HGDIOBJ ob = SelectObject(dc, b), op = SelectObject(dc, GetStockObject(NULL_PEN));
-            RoundRect(dc, r.left + S(4), r.top + S(4), r.right - S(4) + 1, r.bottom - S(4) + 1, S(10), S(10));
-            SelectObject(dc, ob);
-            SelectObject(dc, op);
-            DeleteObject(b);
-        }
-        int cx = r.left + S(26), cy = (r.top + r.bottom) / 2, a = S(5);
-        POINT q[3];
-        if (g_layout.open[k]) {
-            q[0] = {cx - a, cy - a / 2};
-            q[1] = {cx + a, cy - a / 2};
-            q[2] = {cx, cy + a / 2 + 1};
-        } else {
-            q[0] = {cx - a / 2, cy - a};
-            q[1] = {cx - a / 2, cy + a};
-            q[2] = {cx + a / 2 + 1, cy};
-        }
-        HBRUSH b = CreateSolidBrush(C_MUTED);
-        HPEN n = CreatePen(PS_SOLID, 1, C_MUTED);
-        HGDIOBJ ob = SelectObject(dc, b), op = SelectObject(dc, n);
-        Polygon(dc, q, 3);
-        SelectObject(dc, ob);
-        SelectObject(dc, op);
-        DeleteObject(b);
-        DeleteObject(n);
-        RECT t = r;
-        t.left += S(44);
-        SelectObject(dc, g_theme.sectionFont);
-        SetTextColor(dc, C_TEXT);
-        DrawTextW(dc, text, -1, &t, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-        t.right -= S(20);
-        SelectObject(dc, g_theme.font);
-        SetTextColor(dc, C_MUTED);
-        DrawTextW(dc, SectionSummary(k).c_str(), -1, &t, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        DrawSectionTitle(dc, r, text, id - ID_SECTION, hot, down);
     } else {
-        bool on = !off && (id == ID_SETAMOUNT || id == ID_ADD || id == ID_TELEPORT || id == ID_BLUEPRINTS ||
-                           id == ID_SPAWN || id == ID_MACHINE || id == ID_KILLALL);
-        COLORREF fill = off  ? C_BG
-                        : on ? (down  ? C_ACCENT_DOWN
-                                : hot ? C_ACCENT_HOT
-                                      : C_ACCENT)
-                             : (down  ? C_DOWN
-                                : hot ? C_HOT
-                                      : C_CARD);
-        HPEN pen = CreatePen(PS_SOLID, 1, off ? C_LINE : on ? fill : hot ? RGB(140, 170, 205) : RGB(200, 205, 212));
-        HBRUSH br = CreateSolidBrush(fill);
-        HGDIOBJ op = SelectObject(dc, pen), ob = SelectObject(dc, br);
-        RoundRect(dc, r.left, r.top, r.right, r.bottom, S(12), S(12));
-        SelectObject(dc, op);
-        SelectObject(dc, ob);
-        DeleteObject(pen);
-        DeleteObject(br);
-        SelectObject(dc, on ? g_theme.boldFont : g_theme.font);
-        SetTextColor(dc, off ? C_DISABLED : on ? RGB(255, 255, 255) : C_TEXT);
-        RECT t = r;
-        InflateRect(&t, -S(6), 0);
-        DrawTextW(dc, text, -1, &t, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        const bool main = !off && IsMainAction(id);
+        DrawPushButton(dc, r, text, main, ColorsOf(main, off, hot, down));
     }
     if ((d->itemState & ODS_FOCUS) && !(d->itemState & ODS_NOFOCUSRECT)) {
         RECT f = r;
