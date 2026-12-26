@@ -54,6 +54,29 @@ int MT_Potions() {
     return found;
 }
 
+// When the effect has to be renewed: after half of its time, 0 if it does not end
+static DWORD RenewAfter(const Potion& p, Il2CppObject* container, Il2CppObject* user) {
+    DWORD renew = 0;
+    for (Il2CppObject* e : ListItems(FieldObj(container, "allEffects"))) {
+        Il2CppObject* d = FieldObj(e, "data");
+        if (!d || !IsKind(d, p.data))
+            continue;
+        Il2CppObject* t = CallByName(e, "GetDuration", {user, container});
+        float seconds = t ? *(float*)il2cpp_object_unbox(t) : 0;
+        if (seconds > 0 && seconds < 86400)
+            renew = (DWORD)(seconds * 500);
+    }
+    return renew;
+}
+
+// Is the effect still there, or is it too early to try again?
+static bool StillWorks(const Potion& p, Il2CppObject* health) {
+    if (!p.user)
+        return false;
+    const DWORD age = GetTickCount() - p.at;
+    return age < 1000 || (BoolCall(health, p.active) && (!p.renew || age < p.renew));
+}
+
 void UpdatePotion(Potion& p, bool on) {
     if (!on && !p.user)
         return;
@@ -78,12 +101,7 @@ void UpdatePotion(Potion& p, bool on) {
         p.user = nullptr;
         return;
     }
-    const DWORD age = GetTickCount() - p.at;
-    if (p.user && age < 1000)
-        return;
-    if (p.user && BoolCall(h, p.active) && (!p.renew || age < p.renew))
-        return;
-    if (HealthVal(h, "get_HealthValue") <= 0)
+    if (StillWorks(p, h) || HealthVal(h, "get_HealthValue") <= 0)
         return;
     if (p.user)
         Call(remove, user, {c});  // no old timer may end the new effect
@@ -91,16 +109,5 @@ void UpdatePotion(Potion& p, bool on) {
     Call(add, user, {c, user}, &ok);
     p.user = user;
     p.at = GetTickCount();
-    p.renew = 0;
-    if (!ok)
-        return;
-    for (Il2CppObject* e : ListItems(FieldObj(c, "allEffects"))) {
-        Il2CppObject* d = FieldObj(e, "data");
-        if (!d || !IsKind(d, p.data))
-            continue;
-        Il2CppObject* t = CallByName(e, "GetDuration", {user, c});
-        float seconds = t ? *(float*)il2cpp_object_unbox(t) : 0;
-        if (seconds > 0 && seconds < 86400)
-            p.renew = (DWORD)(seconds * 500);  // after half of the time
-    }
+    p.renew = ok ? RenewAfter(p, c, user) : 0;
 }

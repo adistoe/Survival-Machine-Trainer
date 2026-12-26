@@ -39,55 +39,70 @@ static void SetProjectiles(bool on) {
     }
 }
 
+static void StopHeadshots() {
+    for (Il2CppObject* w : g_weaponState.weapons.objects)
+        if (Alive(w))
+            SetHeadshot(w, false);
+    if (!g_weaponState.projectiles.empty())
+        SetProjectiles(false);
+    g_weaponState.projectiles.clear();
+    g_weaponState.weapons.Clear();
+}
+
+// Finds the weapons of the player. Those that are no longer theirs get their values back.
+static bool FindWeapons(Il2CppObject* move) {
+    Il2CppObject* go = CallByName(move, "get_gameObject");
+    const MethodInfo* get = g_classes.gameObject
+                                ? FindMethod(g_classes.gameObject, "GetComponentsInChildren", 2, {"Type", "Boolean"})
+                                : nullptr;
+    if (!go || !get) {
+        LogOnce("weapons not found");
+        return false;
+    }
+    std::vector<Il2CppObject*> mine;
+    bool inactive = true;  // weapons that are not in the hand
+    for (const char* kind : {"ShootableWeapon", "MeleeWeapon"})
+        if (Il2CppClass* k = FindClass("Opsive", kind))
+            for (Il2CppObject* w : ListItems(Call(get, go, {TypeObject(k), &inactive})))
+                mine.push_back(w);
+    for (Il2CppObject* w : g_weaponState.weapons.objects)
+        if (Alive(w) && std::find(mine.begin(), mine.end(), w) == mine.end())
+            SetHeadshot(w, false);
+    g_weaponState.weapons.Set(mine);
+    return true;
+}
+
+// Remembers the own type of a weapon's projectile. Returns whether it is a new one.
+static bool RememberProjectile(Il2CppObject* weapon) {
+    Il2CppObject* prefab = FieldObj(weapon, "m_Projectile");
+    if (!prefab || !Alive(prefab))
+        return false;
+    Il2CppObject* p = Component(prefab, "Opsive", "TrajectoryObject");
+    int32_t* type = (int32_t*)FieldPtr(p, "m_DamageType");
+    if (!type || *type == HIT_HEADSHOT)
+        return false;
+    g_weaponState.projectiles.insert({UnityName(prefab), *type});
+    return true;
+}
+
 void UpdateHeadshots(bool on) {
     if (!on) {
-        for (Il2CppObject* w : g_weaponState.weapons.objects)
-            if (Alive(w))
-                SetHeadshot(w, false);
-        if (!g_weaponState.projectiles.empty())
-            SetProjectiles(false);
-        g_weaponState.projectiles.clear();
-        g_weaponState.weapons.Clear();
+        StopHeadshots();
         return;
     }
     Il2CppObject* move = Player(P_MOVE);
     if (!move)
         return;
     const bool search = g_weaponState.weapons.Old(2000);
-    if (search) {
-        Il2CppObject* go = CallByName(move, "get_gameObject");
-        const MethodInfo* get =
-            g_classes.gameObject ? FindMethod(g_classes.gameObject, "GetComponentsInChildren", 2, {"Type", "Boolean"})
-                                 : nullptr;
-        if (!go || !get) {
-            LogOnce("weapons not found");
-            return;
-        }
-        std::vector<Il2CppObject*> mine;
-        bool inactive = true;  // weapons that are not in the hand
-        for (const char* kind : {"ShootableWeapon", "MeleeWeapon"})
-            if (Il2CppClass* k = FindClass("Opsive", kind))
-                for (Il2CppObject* w : ListItems(Call(get, go, {TypeObject(k), &inactive})))
-                    mine.push_back(w);
-        for (Il2CppObject* w : g_weaponState.weapons.objects)  // no longer ours
-            if (Alive(w) && std::find(mine.begin(), mine.end(), w) == mine.end())
-                SetHeadshot(w, false);
-        g_weaponState.weapons.Set(mine);
-    }
+    if (search && !FindWeapons(move))
+        return;
     bool fresh = false;
     for (Il2CppObject* w : g_weaponState.weapons.objects) {
         if (!Alive(w))
             continue;
         SetHeadshot(w, true);
-        Il2CppObject* prefab = search ? FieldObj(w, "m_Projectile") : nullptr;
-        if (!prefab || !Alive(prefab))
-            continue;
-        Il2CppObject* p = Component(prefab, "Opsive", "TrajectoryObject");
-        int32_t* type = (int32_t*)FieldPtr(p, "m_DamageType");
-        if (!type || *type == HIT_HEADSHOT)
-            continue;
-        g_weaponState.projectiles.insert({UnityName(prefab), *type});
-        fresh = true;
+        if (search && RememberProjectile(w))
+            fresh = true;
     }
     if (fresh)
         SetProjectiles(true);

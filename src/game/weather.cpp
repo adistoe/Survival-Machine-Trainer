@@ -36,6 +36,32 @@ static void FinishWeatherChange(Il2CppObject* w) {
         *start = -1e9f;
 }
 
+// Sets the times of the blizzard, or gives them back to the game. Returns whether they are new.
+static bool UpdateStorm(Il2CppObject* w, int weather) {
+    WeatherState& state = g_weatherState;
+    Il2CppObject* f = CallByName(w, "get__isForced");
+    Storm now{HealthVal(w, "get_stormStartMinute"), HealthVal(w, "get_stormEndMinute"),
+              f ? *(int32_t*)il2cpp_object_unbox(f) : 0};
+    const bool ours = state.stormOn && now == state.stormSet;
+    if (weather == WEATHER_GAME) {
+        if (ours)
+            SetStorm(w, state.stormOriginal);
+        return false;
+    }
+    if (!ours) {  // also the new times that the game picks every day
+        if (state.stormOn && !now.forced == !state.stormSet.forced)
+            now.forced = state.stormOriginal.forced;
+        state.stormOriginal = now;
+    }
+    const Storm set = weather == WEATHER_BLIZZARD ? Storm{0, 10000, 1} : Storm{-1, -1, 0};
+    const bool changed = !ours || !(state.stormSet == set);
+    if (changed)
+        SetStorm(w, set);
+    state.stormSet = set;
+    state.stormOn = true;
+    return changed;
+}
+
 void UpdateWeather(int weather) {
     for (Il2CppObject* w : HeldObjects(g_weatherState.managers, "WeatherManager", 2000)) {
         uint8_t *rain = (uint8_t*)FieldPtr(w, "_rainActive"), *keep = (uint8_t*)FieldPtr(w, "_rainForced"),
@@ -45,35 +71,13 @@ void UpdateWeather(int weather) {
             continue;
         }
         bool changed = weather != g_weatherState.current;
-        if (BoolCall(w, "get_HasStateAuthority")) {
-            Il2CppObject* f = CallByName(w, "get__isForced");
-            Storm now{HealthVal(w, "get_stormStartMinute"), HealthVal(w, "get_stormEndMinute"),
-                      f ? *(int32_t*)il2cpp_object_unbox(f) : 0};
-            bool ours = g_weatherState.stormOn && now == g_weatherState.stormSet;
-            if (weather == WEATHER_GAME) {
-                if (ours)
-                    SetStorm(w, g_weatherState.stormOriginal);
-            } else {
-                if (!ours) {  // also the new times that the game picks every day
-                    if (g_weatherState.stormOn && !now.forced == !g_weatherState.stormSet.forced)
-                        now.forced = g_weatherState.stormOriginal.forced;
-                    g_weatherState.stormOriginal = now;
-                }
-                const Storm set = weather == WEATHER_BLIZZARD ? Storm{0, 10000, 1} : Storm{-1, -1, 0};
-                if (!ours || !(g_weatherState.stormSet == set)) {
-                    SetStorm(w, set);
-                    changed = true;
-                }
-                g_weatherState.stormSet = set;
-                g_weatherState.stormOn = true;
-            }
-        }
+        if (BoolCall(w, "get_HasStateAuthority") && UpdateStorm(w, weather))
+            changed = true;
         *keep = weather != WEATHER_GAME;
         if (weather != WEATHER_RAIN && *rain)
             CallByName(w, "DisableRain");
-        if (changed)
-            CallByName(
-                w, "UpdateWeatherForCurrentTime");  // starts or ends a blizzard, and goes back to the rain of the game
+        if (changed)  // starts or ends a blizzard, and goes back to the rain of the game
+            CallByName(w, "UpdateWeatherForCurrentTime");
         if (weather == WEATHER_RAIN && !*rain && !*blizzard)
             CallByName(w, "EnableRain");
         FinishWeatherChange(w);
