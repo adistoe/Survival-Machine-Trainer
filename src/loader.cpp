@@ -1,8 +1,6 @@
 // SMTrainerLoader.dll - stays in the game permanently and loads the actual editor
 // (SMTrainerCore.dll) from a copy. This allows replacing the editor while the game
 // is running ("Reload" button or starting SMTrainer.exe again).
-#define UNICODE
-#define _UNICODE
 #include <windows.h>
 #include <cstdio>
 #include "loader_api.h"

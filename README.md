@@ -131,12 +131,20 @@ Your antivirus program may report the trainer, even if nothing is wrong with it 
 
 ## Build
 
-Needs [MinGW-w64](https://www.mingw-w64.org/).
+Needs CMake, Ninja and MinGW-w64 on Windows:
 
-```sh
-cd src
-sh build.sh
+```powershell
+winget install Kitware.CMake Ninja-build.Ninja BrechtSanders.WinLibs.POSIX.UCRT
 ```
+
+Then, in a new terminal:
+
+```powershell
+cmake --preset release
+cmake --build --preset release
+```
+
+The EXE and both DLLs are in `build/release`.
 
 ## License
 

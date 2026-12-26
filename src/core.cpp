@@ -3,8 +3,6 @@
 // All access to game objects runs on the game's main thread
 // (via a window message to the Unity window, see SMTrainerLoader.dll).
 
-#define UNICODE
-#define _UNICODE
 #include <windows.h>
 #include <commctrl.h>
 #include <tlhelp32.h>

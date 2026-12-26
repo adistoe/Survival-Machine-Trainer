@@ -1,7 +1,5 @@
 // SMTrainer.exe - attaches the inventory editor to the running Survival Machine.
 // No files in the game folder are modified.
-#define UNICODE
-#define _UNICODE
 #include <windows.h>
 #include <tlhelp32.h>
 #include <cstdio>
