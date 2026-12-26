@@ -13,6 +13,7 @@
 #include "game/options.h"
 #include "game/zombies.h"
 #include "lang/lang.h"
+#include "ui/connection.h"
 #include "ui/controls.h"
 #include "ui/inventory_tables.h"
 #include "ui/language.h"
@@ -126,6 +127,10 @@ void SpawnZombies() {
     g_spawnRun.done = 0;
 }
 
+void StopSpawning() {
+    g_spawnRun.left = 0;
+}
+
 void SpawnStep() {
     if (!g_spawnRun.left)
         return;
@@ -152,7 +157,7 @@ void ResetOptions() {
     if (MessageBoxW(g_window.main, T(L"Reset all options to their default values?"), T(L"Reset all options"),
                     MB_YESNO | MB_ICONQUESTION) != IDYES)
         return;
-    g_spawnRun.left = 0;
+    StopSpawning();
     for (auto& o : g_options) {
         ShowOption(o, kOff[o.id]);
         IniSet(o.key, NumberText(kOff[o.id]));
@@ -174,6 +179,11 @@ void ResetOptions() {
 void ChooseNames() {
     int lang = (int)SendMessageW(g_window.language, CB_GETCURSEL, 0, 0);
     IniSet(L"Names", lang);
+    if (!Ready()) {  // the names follow with the save
+        RestoreUiLanguage();
+        ApplyUiLanguage();
+        return;
+    }
     int c = SelColl();
     Il2CppObject* coll = c >= 0 ? g_data.collections[c].coll : nullptr;
     SetStatus(T(L"Loading names \u2026"));

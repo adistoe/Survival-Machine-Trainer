@@ -97,6 +97,18 @@ Il2CppObject* Ability(const char* name) {
     return nullptr;
 }
 
+bool MT_SaveLoaded(std::string& err) {
+    if (!InitApi(err))
+        return false;
+    Il2CppClass* players = FindClass("", "SavePlayerData");
+    if (!players) {
+        err = "Player class not found (game update?).";
+        return false;
+    }
+    const std::vector<Il2CppObject*> all = FindSceneObjects(players);
+    return std::any_of(all.begin(), all.end(), [](Il2CppObject* p) { return BoolCall(p, "get_HasInputAuthority"); });
+}
+
 bool MT_IsClient() {
     std::string err;
     if (!InitApi(err))

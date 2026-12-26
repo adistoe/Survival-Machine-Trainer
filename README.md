@@ -70,7 +70,9 @@ This is a fan project without any connection to the developer or publisher of th
 
 If the game runs in exclusive fullscreen, switch it to borderless window or use Alt+Tab to see the trainer.
 
-**Update without restarting the game:** Replace `SMTrainerCore.dll` with the new version, then click "Reload" or start `SMTrainer.exe` again. Restart the game only if `SMTrainerLoader.dll` or `SMTrainer.exe` have changed too.
+**Starting the trainer first:** You can also open `SMTrainer.exe` before the game. The window then waits, and you can already choose options; the buttons that need the game are greyed out. When the game starts, the window closes for a moment and opens again in the same place. A few seconds after you have loaded a save, everything is available. In the main menu the trainer waits for a save again, and after you quit the game it waits for the next start.
+
+**Update without restarting the game:** Replace `SMTrainerCore.dll` with the new version, then click "Reload" or start `SMTrainer.exe` again. Only a new `SMTrainerLoader.dll` needs a game restart. To replace `SMTrainer.exe`, close the trainer window first, because the program keeps running in the background.
 
 **Closing the window** ends the trainer. Start `SMTrainer.exe` to open it again, the game can keep running.
 
@@ -125,7 +127,7 @@ Your antivirus program may report the trainer, even if nothing is wrong with it 
 
 ### Something does not work?
 
-- Load a save first, then click "Refresh".
+- Load a save first and wait a few seconds until the buttons are available.
 - Restart the game and the trainer.
 - The trainer writes `SMTrainer.log` to its folder. "Diagnostics" also creates `SMTrainer-Diagnostics.txt` there. Attach both files to an issue. They can contain player names, so check them first.
 

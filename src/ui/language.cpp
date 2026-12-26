@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <commctrl.h>
 
+#include "core/settings.h"
 #include "lang/lang.h"
 #include "ui/controls.h"
 #include "ui/inventory_tables.h"
@@ -10,6 +11,17 @@
 #include "ui/table.h"
 
 static bool g_appliedDe = false;
+
+void RestoreUiLanguage() {
+    int names = IniInt(L"Names", 0);
+    g_uiDe = names == 1 || (names != 2 && IniStr(L"GameLanguage") == L"de");
+}
+
+void RememberGameLanguage() {
+    const wchar_t* code = g_uiDe ? L"de" : L"en";
+    if (IniInt(L"Names", 0) == 0 && IniStr(L"GameLanguage") != code)
+        IniSet(L"GameLanguage", code);
+}
 
 void ApplyUiLanguage(bool force) {
     if (!force && g_appliedDe == g_uiDe)

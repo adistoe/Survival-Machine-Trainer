@@ -2,9 +2,12 @@
 #include <string>
 
 #include "check.h"
+#include "core/settings.h"
 #include "game/zombies.h"
 #include "lang/german.h"
 #include "lang/lang.h"
+#include "temp_settings.h"
+#include "ui/language.h"
 #include "ui/options.h"
 #include "ui/table.h"
 
@@ -53,4 +56,23 @@ TEST(lang, selection) {
     CHECK(!T(nullptr));
     g_uiDe = false;
     EQUAL(std::wstring(T(L"Refresh")), L"Refresh");
+}
+
+TEST(lang, before_a_save_is_loaded) {
+    TempSettings settings;
+    RestoreUiLanguage();
+    CHECK(!g_uiDe);
+    g_uiDe = true;  // the game is in German
+    RememberGameLanguage();
+    g_uiDe = false;
+    RestoreUiLanguage();
+    CHECK(g_uiDe);
+    IniSet(L"Names", 2);  // chosen: English
+    RememberGameLanguage();
+    RestoreUiLanguage();
+    CHECK(!g_uiDe);
+    IniSet(L"Names", 1);
+    RestoreUiLanguage();
+    CHECK(g_uiDe);
+    g_uiDe = false;
 }

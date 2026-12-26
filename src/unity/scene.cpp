@@ -30,10 +30,14 @@ bool InitApi(std::string& err) {
     g_classes.component = FindClass("UnityEngine", "Component");
     g_classes.resources = FindClass("UnityEngine", "Resources");
     g_classes.gameObject = FindClass("UnityEngine", "GameObject");
-    Log("Classes: Inventory=%p ItemCollection=%p ItemInfo=%p ItemAmount=%p ItemDefinition=%p Manager=%p Object=%p",
-        g_classes.inventory, g_classes.itemCollection, g_classes.itemInfo, g_classes.itemAmount,
-        g_classes.itemDefinition, g_classes.manager, g_classes.unityObject);
-    if (!g_classes.inventory || !g_classes.itemInfo || !g_classes.itemDefinition || !g_classes.unityObject) {
+    const bool found = g_classes.inventory && g_classes.itemInfo && g_classes.itemDefinition && g_classes.unityObject;
+    static bool logged;  // it is tried again while the game starts
+    if (found || !logged)
+        Log("Classes: Inventory=%p ItemCollection=%p ItemInfo=%p ItemAmount=%p ItemDefinition=%p Manager=%p Object=%p",
+            g_classes.inventory, g_classes.itemCollection, g_classes.itemInfo, g_classes.itemAmount,
+            g_classes.itemDefinition, g_classes.manager, g_classes.unityObject);
+    logged = true;
+    if (!found) {
         err = "Inventory classes not found (game update?). See the log for details.";
         return false;
     }

@@ -45,6 +45,10 @@ static void SetClient(bool client, int potions = 0) {
         InvalidateRect(s, nullptr, FALSE);
 }
 
+void ForgetGuest() {
+    SetClient(false);
+}
+
 void UpdateClient() {
     bool client = false;
     int potions = 0;

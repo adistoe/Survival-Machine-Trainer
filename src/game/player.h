@@ -18,6 +18,9 @@ Il2CppObject* Component(Il2CppObject* go, const char* ns, const char* className)
 Il2CppObject* Player(int part);
 Il2CppObject* Ability(const char* name);
 
+// Whether the local player is in the world. err says why that is unknown.
+bool MT_SaveLoaded(std::string& err);
+
 // Whether the player has joined the game of someone else. Without a loaded save nobody counts as a client.
 bool MT_IsClient();
 

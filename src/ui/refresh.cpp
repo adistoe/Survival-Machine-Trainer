@@ -22,9 +22,12 @@ void Refresh() {
     if (!RunOnMain([&] { msg = MT_LoadInventories(); }))
         msg = T(L"Game not responding (is it loading?).");
     int lang = IniInt(L"Names", 0);
-    if (lang > 0 && lang < 3 && !g_language.locale && !g_data.definitions.empty())
+    if (lang < 0 || lang > 2)
+        lang = 0;
+    if ((lang != g_language.choice || (lang && !g_language.locale)) && !g_data.definitions.empty())
         RunOnMain([&] { msg = MT_SetLanguage(lang); }, 60000);
     ApplyUiLanguage();
+    RememberGameLanguage();
     UpdateClient();
     FillColls(coll);
     FillDefs();
@@ -55,6 +58,7 @@ void AutoRefresh() {
         size_t defs = g_data.definitions.size();
         if (RunOnMain([&] { MT_LoadInventories(true); }, 3000)) {
             ApplyUiLanguage();
+            RememberGameLanguage();
             if (g_data.definitions.size() != defs)
                 FillDefs();
             bool same = before.size() == g_data.collections.size();

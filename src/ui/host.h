@@ -2,3 +2,4 @@
 #pragma once
 
 void UpdateClient();
+void ForgetGuest();  // without a save, everything can be set up

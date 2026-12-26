@@ -18,6 +18,7 @@
 #include "lang/lang.h"
 #include "loader/loader_api.h"
 #include "ui/actions.h"
+#include "ui/connection.h"
 #include "ui/controls.h"
 #include "ui/inventory_tables.h"
 #include "ui/layout.h"
@@ -74,6 +75,8 @@ static void ToggleSection(int section) {
 
 // Enter in an amount field
 static void OnEnter() {
+    if (!Ready())
+        return;
     HWND focus = GetFocus();
     if (focus == g_inventoryControls.amount)
         ChangeStack(false);

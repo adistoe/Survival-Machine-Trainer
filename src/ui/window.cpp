@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cwchar>
 #include <string>
 
 #include "core/app.h"
@@ -13,6 +14,7 @@
 #include "loader/loader_api.h"
 #include "ui/actions.h"
 #include "ui/commands.h"
+#include "ui/connection.h"
 #include "ui/controls.h"
 #include "ui/create_controls.h"
 #include "ui/drawing.h"
@@ -24,6 +26,7 @@
 #include "ui/refresh.h"
 #include "ui/table.h"
 #include "ui/theme.h"
+#include "win/handles.h"
 
 static const wchar_t* const WINDOW_CLASS = L"SMTrainerWnd";
 static const wchar_t* const PANEL_CLASS = L"SMTrainerPanel";
@@ -61,6 +64,7 @@ static void OnCreate(HWND h) {
     g_window.content = CreatePanel(h, WS_VSCROLL);
     g_window.bar = CreatePanel(h, 0);
     CreateControls();
+    StartLink();
     SetTimer(h, START_TIMER, 100, nullptr);
     SetTimer(h, AUTO_TIMER, AUTO_INTERVAL_MS, nullptr);
     SetTimer(h, EXTRAS_TIMER, 100, nullptr);
@@ -81,16 +85,22 @@ static void OnTimer(HWND h, WPARAM timer) {
     if (timer == START_TIMER) {
         KillTimer(h, START_TIMER);
         BusyGuard busy;
-        Refresh();
+        LookForSave();
     }
     if (timer == AUTO_TIMER) {
         if (!g_ui.busy) {
             BusyGuard busy;
-            UpdateClient();
+            if (Ready())
+                CheckSave();
+            else
+                WaitForSave();
+            if (Ready())
+                UpdateClient();
         }
-        AutoRefresh();
+        if (Ready())
+            AutoRefresh();
     }
-    if (timer == EXTRAS_TIMER) {
+    if (timer == EXTRAS_TIMER && Ready()) {
         UpdateExtras();
         SpawnStep();
     }
@@ -162,6 +172,41 @@ static void CloseTrainer(HWND h) {
     DestroyWindow(h);
 }
 
+// SMTrainer.exe waits for the next game only if the player did not close the window.
+static void TellClosed() {
+    wchar_t name[64];
+    swprintf(name, 64, CLOSED_EVENT, GetCurrentProcessId());
+    if (win::Handle ev{OpenEventW(EVENT_MODIFY_STATE, FALSE, name)})
+        SetEvent(ev.get());
+}
+
+// The window in the game continues where the waiting one stopped: time and whether it was minimized
+static void StoreHandover(HWND h) {
+    IniSet(L"Handover", std::to_wstring(GetTickCount()) + (IsIconic(h) ? L",1" : L",0"));
+}
+
+// Shows the window. After a handover it does not cover the game, which is just starting.
+static void ShowFirst(HWND h) {
+    DWORD at = 0;
+    int minimized = 0;
+    bool handover = HasGame() && swscanf(IniStr(L"Handover").c_str(), L"%lu,%d", &at, &minimized) == 2 &&
+                    GetTickCount() - at < 60000;
+    if (handover)
+        IniSet(L"Handover", L"");
+    if (!handover) {
+        ShowWindow(h, SW_SHOW);
+        SetForegroundWindow(h);
+        return;
+    }
+    if (minimized) {
+        ShowWindow(h, SW_SHOWMINNOACTIVE);
+        return;
+    }
+    HWND front = GetForegroundWindow();
+    SetWindowPos(h, front == g_app.loader->gameWnd ? front : HWND_TOP, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+}
+
 static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_CREATE:
@@ -194,8 +239,12 @@ static LRESULT CALLBACK TrainerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     // anew.
     case WM_CLOSE:
         Log("Window closed");
-        [[fallthrough]];
+        TellClosed();
+        CloseTrainer(h);
+        return 0;
     case WM_TRAINER_STOP:
+        if (!HasGame())
+            StoreHandover(h);
         CloseTrainer(h);
         return 0;
     case WM_EXITSIZEMOVE:
@@ -314,8 +363,7 @@ DWORD WINAPI UiThread(LPVOID ready) {
     HWND wnd =
         CreateWindowExW(0, WINDOW_CLASS, L"Survival Machine Trainer", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, r.left,
                         r.top, r.right - r.left, r.bottom - r.top, nullptr, nullptr, g_app.instance, nullptr);
-    ShowWindow(wnd, SW_SHOW);
-    SetForegroundWindow(wnd);
+    ShowFirst(wnd);
     SetEvent((HANDLE)ready);
     MSG m;
     while (GetMessageW(&m, nullptr, 0, 0) > 0) {

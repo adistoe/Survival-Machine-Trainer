@@ -13,6 +13,7 @@
 #include "game/options.h"
 #include "lang/lang.h"
 #include "loader/loader_api.h"
+#include "ui/connection.h"
 #include "ui/controls.h"
 #include "ui/inventory_tables.h"
 #include "ui/language.h"
@@ -81,6 +82,7 @@ static void InventData() {
 }
 
 static void Fill() {
+    SetLink(Link::READY);
     ApplyUiLanguage(true);
     InventData();
     FillColls();

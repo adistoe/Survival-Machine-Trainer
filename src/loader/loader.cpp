@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <memory>
 #include "loader/loader_api.h"
+#include "win/game_window.h"
 #include "win/handles.h"
 
 static const UINT WM_TRAINER_RUN = WM_APP + 0x3A2;
@@ -102,26 +103,12 @@ static void LoadCore() {
     g_loader.core = core.release();
 }
 
-static BOOL CALLBACK FindGameWnd(HWND h, LPARAM lp) {
-    DWORD pid = 0;
-    GetWindowThreadProcessId(h, &pid);
-    if (pid != GetCurrentProcessId())
-        return TRUE;
-    wchar_t cls[64];
-    GetClassNameW(h, cls, 64);
-    if (wcscmp(cls, L"UnityWndClass") == 0) {
-        *(HWND*)lp = h;
-        return FALSE;
-    }
-    return TRUE;
-}
-
 static DWORD WINAPI LoaderThread(LPVOID) {
     HMODULE ga = nullptr;
     for (int i = 0; i < 600 && !(ga = GetModuleHandleW(L"GameAssembly.dll")); i++)
         Sleep(100);
     for (int i = 0; i < 600 && !g_loader.api.gameWnd; i++) {
-        EnumWindows(FindGameWnd, (LPARAM)&g_loader.api.gameWnd);
+        g_loader.api.gameWnd = win::GameWindow(GetCurrentProcessId());
         if (!g_loader.api.gameWnd)
             Sleep(100);
     }

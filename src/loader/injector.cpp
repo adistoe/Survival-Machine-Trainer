@@ -1,15 +1,18 @@
-// SMTrainer.exe - attaches the inventory editor to the running Survival Machine.
-// No files in the game folder are modified.
+// SMTrainer.exe - attaches the inventory editor to the running Survival Machine. Without the game, it shows the window
+// itself and waits, also after the game was closed. No files in the game folder are modified.
 #include <windows.h>
 #include <tlhelp32.h>
 #include <cstdio>
 #include <string>
 #include <cwchar>
+#include "loader/loader_api.h"
+#include "win/game_window.h"
 #include "win/handles.h"
 
 static const wchar_t* const GAME_EXE = L"SurvivalMachine.exe";
 static const wchar_t* const LOADER_DLL = L"SMTrainerLoader.dll";
 static const wchar_t* const CORE_DLL = L"SMTrainerCore.dll";
+static const wchar_t* const WINDOW_CLASS = L"SMTrainerWnd";
 
 static void Msg(const wchar_t* text, UINT icon) {
     MessageBoxW(nullptr, text, L"Survival Machine Trainer", icon | MB_OK);
@@ -110,13 +113,55 @@ static int Attach(DWORD pid) {
     return loaded ? 0 : 1;
 }
 
-int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
-    DWORD pid = FindProcess();
-    if (!pid) {
-        Msg(L"Survival Machine is not running.\n\nStart the game first, load a save and then start the trainer.",
-            MB_ICONINFORMATION);
-        return 1;
+static HWND TrainerWindow(DWORD process) {
+    HWND h = nullptr;
+    while ((h = FindWindowExW(nullptr, h, WINDOW_CLASS, nullptr))) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(h, &pid);
+        if (pid == process)
+            break;
     }
+    return h;
+}
+
+// Shows the trainer window until the game is there. Returns 0 if there is nothing more to do.
+static DWORD WaitForGame(bool minimized) {
+    const std::wstring path = FindFile(CORE_DLL);
+    if (path.empty() || FindFile(LOADER_DLL).empty())
+        return 0;
+    win::Module core(LoadLibraryW(path.c_str()));
+    auto start = core ? (CoreStart_t)(void*)GetProcAddress(core.get(), "CoreStart") : nullptr;
+    auto stop = core ? (CoreStop_t)(void*)GetProcAddress(core.get(), "CoreStop") : nullptr;
+    static LoaderApi api{};  // RunOnMain stays null: no game
+    api.version = SMTRAINER_LOADER_API_VERSION;
+    api.winX = 80;
+    api.winY = 80;
+    const std::wstring dir = path.substr(0, path.rfind(L'\\') + 1);
+    if (dir.size() < MAX_PATH)
+        wcscpy(api.dir, dir.c_str());
+    if (!start || !stop || !start(&api)) {
+        Msg(L"The trainer could not be started.\nAn antivirus program may be blocking it.", MB_ICONERROR);
+        return 0;
+    }
+
+    HWND window = TrainerWindow(GetCurrentProcessId());
+    if (minimized)
+        ShowWindow(window, SW_SHOWMINNOACTIVE);
+    DWORD pid = 0;
+    while (IsWindow(window)) {
+        pid = FindProcess();
+        if (pid && win::GameWindow(pid))
+            break;
+        pid = 0;
+        Sleep(500);
+    }
+    if (!stop())  // saves the settings, the window in the game reads them
+        (void)core.release();
+    return pid;
+}
+
+// Loads the trainer into the game or reloads it. Returns 0 if that worked.
+static int Connect(DWORD pid) {
     // Old version (0.1.0/0.2.0) loaded directly? It cannot be replaced.
     if (HasModule(pid, CORE_DLL)) {
         Msg(L"An old version of the editor is still running in the game.\n\nQuit Survival Machine completely once and start it again. "
@@ -125,4 +170,54 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         return 1;
     }
     return HasModule(pid, LOADER_DLL) ? Reload(pid) : Attach(pid);
+}
+
+// Waits until the game ends. Returns false if the player closed the trainer before.
+static bool WaitForEnd(DWORD pid, HANDLE closed, bool& minimized) {
+    win::Handle game(OpenProcess(SYNCHRONIZE, FALSE, pid));
+    if (!game)
+        return false;
+    HANDLE both[] = {closed, game.get()};
+    for (;;) {
+        DWORD wait = WaitForMultipleObjects(2, both, FALSE, 1000);
+        if (wait != WAIT_TIMEOUT)
+            return wait == WAIT_OBJECT_0 + 1;
+        if (HWND h = TrainerWindow(pid))
+            minimized = IsIconic(h);
+    }
+}
+
+// Another SMTrainer.exe already runs and keeps watching the game.
+static int StartAgain(DWORD pid) {
+    if (pid && HasModule(pid, LOADER_DLL))
+        return Reload(pid);
+    if (HWND h = FindWindowW(WINDOW_CLASS, nullptr)) {
+        if (IsIconic(h))
+            ShowWindow(h, SW_RESTORE);
+        SetForegroundWindow(h);
+    }
+    return 0;
+}
+
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
+    win::Handle single(CreateMutexW(nullptr, FALSE, L"Local\\SMTrainerRunning"));
+    const bool first = GetLastError() != ERROR_ALREADY_EXISTS;
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);  // like the game
+    DWORD pid = FindProcess();
+    if (!first)
+        return StartAgain(pid);
+    for (bool minimized = false;; pid = FindProcess()) {
+        if (!pid || (!win::GameWindow(pid) && !HasModule(pid, LOADER_DLL))) {
+            pid = WaitForGame(minimized);
+            if (!pid)
+                return 0;
+        }
+        wchar_t name[64];
+        swprintf(name, 64, CLOSED_EVENT, pid);
+        win::Handle closed(CreateEventW(nullptr, TRUE, FALSE, name));
+        if (int error = Connect(pid))
+            return error;
+        if (!closed || !WaitForEnd(pid, closed.get(), minimized))
+            return 0;
+    }
 }

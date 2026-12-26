@@ -21,6 +21,14 @@
 
 InventoryData g_data;
 
+void ForgetInventories() {
+    g_data = {};
+    g_localInvs.clear();
+    g_nameTables.cache.clear();
+    g_nameTables.locale = "\x01";  // force rebuilding the name table
+    g_language.locale = nullptr;
+}
+
 // Order in the list (0 and 1 belong to the player) and readable name, by inventory
 using Roles = std::unordered_map<Il2CppObject*, std::pair<int, std::wstring>>;
 

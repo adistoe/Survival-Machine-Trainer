@@ -49,6 +49,7 @@ set(CORE_SOURCES
   src/lang/lang.cpp
   src/ui/actions.cpp
   src/ui/commands.cpp
+  src/ui/connection.cpp
   src/ui/controls.cpp
   src/ui/create_controls.cpp
   src/ui/drawing.cpp
@@ -74,6 +75,7 @@ add_library(SMTrainerLoader SHARED src/loader/loader.cpp)
 target_link_libraries(SMTrainerLoader PRIVATE user32)
 
 add_executable(SMTrainer WIN32 src/loader/injector.cpp)
+target_compile_definitions(SMTrainer PRIVATE _WIN32_WINNT=0x0A00)
 target_link_options(SMTrainer PRIVATE -municode)
 target_link_libraries(SMTrainer PRIVATE user32)
 

@@ -38,6 +38,9 @@ struct InventoryData {
 
 extern InventoryData g_data;
 
+// Drops everything that belongs to the last save.
+void ForgetInventories();
+
 // The MT_* functions below run on the game's main thread.
 std::wstring MT_LoadInventories(bool quiet = false);
 std::wstring MT_SetLanguage(int lang);

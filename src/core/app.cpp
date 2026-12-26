@@ -31,5 +31,5 @@ static void RunTrampoline(void* ctx) {
 }
 
 bool RunOnMain(std::function<void()> fn, UINT timeoutMs) {
-    return g_app.loader->RunOnMain(RunTrampoline, &fn, timeoutMs);
+    return g_app.loader->RunOnMain && g_app.loader->RunOnMain(RunTrampoline, &fn, timeoutMs);
 }
