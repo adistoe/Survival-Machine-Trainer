@@ -21,9 +21,12 @@
 
 InventoryData g_data;
 
+// Order in the list (0 and 1 belong to the player) and readable name, by inventory
+using Roles = std::unordered_map<Il2CppObject*, std::pair<int, std::wstring>>;
+
 // Assigns a readable role to inventories (own inventory, other player, storage ...).
-static std::unordered_map<Il2CppObject*, std::pair<int, std::wstring>> CollectRoles() {
-    std::unordered_map<Il2CppObject*, std::pair<int, std::wstring>> roles;
+static Roles CollectRoles() {
+    Roles roles;
     if (Il2CppClass* spd = FindClass("", "SavePlayerData")) {
         for (Il2CppObject* p : FindSceneObjects(spd)) {
             bool me = BoolCall(p, "get_HasInputAuthority");
@@ -42,21 +45,7 @@ static std::unordered_map<Il2CppObject*, std::pair<int, std::wstring>> CollectRo
     return roles;
 }
 
-std::wstring MT_LoadInventories(bool quiet) {
-    std::string err;
-    if (!InitApi(err))
-        return W(err);
-    g_data.collections.clear();
-    {
-        std::string code = g_language.choice == 1 ? "de" : g_language.choice == 2 ? "en" : GameLocaleCode();
-        g_uiDe = code.rfind("de", 0) == 0;
-    }
-    auto roles = CollectRoles();
-    g_localInvs.clear();
-    for (auto& r : roles)
-        if (r.second.first <= 1)
-            g_localInvs.insert(r.first);
-
+static void LoadCollections(const Roles& roles) {
     struct Tmp {
         int prio;
         CollEntry e;
@@ -82,45 +71,62 @@ std::wstring MT_LoadInventories(bool quiet) {
               [](const Tmp& a, const Tmp& b) { return a.prio != b.prio ? a.prio < b.prio : a.e.label < b.e.label; });
     for (auto& t : tmp)
         g_data.collections.push_back(t.e);
-    if (g_data.definitions.empty()) {
-        // Every definition exists twice (registered + uninitialized copy).
-        // We use the version registered with the InventorySystemManager.
-        const MethodInfo* byId =
-            g_classes.manager ? FindMethodPrefix(g_classes.manager, "GetItemDefinition", {"UInt32"}) : nullptr;
-        std::unordered_map<uint32_t, Il2CppObject*> seen;
-        for (Il2CppObject* d : FindAllDefinitions()) {
-            bool ok;
-            Il2CppObject* idb = CallByName(d, "get_ID", {}, &ok);
-            if (!ok || !idb)
-                continue;
-            uint32_t idv = *(uint32_t*)il2cpp_object_unbox(idb);
-            if (seen.count(idv))
-                continue;
-            Il2CppObject* reg = nullptr;
-            if (byId) {
-                uint32_t v = idv;
-                reg = Call(byId, nullptr, {&v}, &ok);
-                if (!ok)
-                    reg = nullptr;
-            }
-            if (!reg) {
-                if (!BoolCall(d, "get_IsInitialized"))
-                    continue;
-                reg = d;
-            }
-            seen[idv] = reg;
-        }
-        for (auto& kv : seen) {
-            std::wstring id = UnityName(kv.second);
-            if (!id.empty())
-                g_data.definitions.push_back({kv.second, DisplayName(kv.second), id});
-        }
-        std::sort(g_data.definitions.begin(), g_data.definitions.end(), [](const DefEntry& a, const DefEntry& b) {
-            const std::wstring& x = a.name.empty() ? a.id : a.name;
-            const std::wstring& y = b.name.empty() ? b.id : b.name;
-            return _wcsicmp(x.c_str(), y.c_str()) < 0;
-        });
+}
+
+// Every definition exists twice (registered + uninitialized copy).
+// We use the version registered with the InventorySystemManager.
+static Il2CppObject* RegisteredDefinition(const MethodInfo* byId, Il2CppObject* def, uint32_t id) {
+    if (byId) {
+        bool ok;
+        Il2CppObject* reg = Call(byId, nullptr, {&id}, &ok);
+        if (ok && reg)
+            return reg;
     }
+    return BoolCall(def, "get_IsInitialized") ? def : nullptr;
+}
+
+static void LoadDefinitions() {
+    const MethodInfo* byId =
+        g_classes.manager ? FindMethodPrefix(g_classes.manager, "GetItemDefinition", {"UInt32"}) : nullptr;
+    std::unordered_map<uint32_t, Il2CppObject*> seen;
+    for (Il2CppObject* d : FindAllDefinitions()) {
+        bool ok;
+        Il2CppObject* idb = CallByName(d, "get_ID", {}, &ok);
+        if (!ok || !idb)
+            continue;
+        uint32_t id = *(uint32_t*)il2cpp_object_unbox(idb);
+        if (seen.count(id))
+            continue;
+        if (Il2CppObject* reg = RegisteredDefinition(byId, d, id))
+            seen[id] = reg;
+    }
+    for (auto& kv : seen) {
+        std::wstring id = UnityName(kv.second);
+        if (!id.empty())
+            g_data.definitions.push_back({kv.second, DisplayName(kv.second), id});
+    }
+    std::sort(g_data.definitions.begin(), g_data.definitions.end(), [](const DefEntry& a, const DefEntry& b) {
+        const std::wstring& x = a.name.empty() ? a.id : a.name;
+        const std::wstring& y = b.name.empty() ? b.id : b.name;
+        return _wcsicmp(x.c_str(), y.c_str()) < 0;
+    });
+}
+
+std::wstring MT_LoadInventories(bool quiet) {
+    std::string err;
+    if (!InitApi(err))
+        return W(err);
+    g_data.collections.clear();
+    std::string code = g_language.choice == 1 ? "de" : g_language.choice == 2 ? "en" : GameLocaleCode();
+    g_uiDe = code.rfind("de", 0) == 0;
+    const Roles roles = CollectRoles();
+    g_localInvs.clear();
+    for (auto& r : roles)
+        if (r.second.first <= 1)
+            g_localInvs.insert(r.first);
+    LoadCollections(roles);
+    if (g_data.definitions.empty())
+        LoadDefinitions();
     if (!quiet)
         Log("%zu collections (%zu with role), %zu item definitions", g_data.collections.size(), roles.size(),
             g_data.definitions.size());

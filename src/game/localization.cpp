@@ -1,5 +1,6 @@
 #include "game/localization.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -12,6 +13,30 @@
 #include "unity/scene.h"
 
 LocInfo g_loc;
+
+// Reads from a label of the game's inventory how it looks up the names. Returns whether it has a table.
+static bool ReadItemView(Il2CppObject* view) {
+    Il2CppObject* event = CallByName(view, "get_LocalizeStringEvent");
+    Il2CppObject* text = event ? CallByName(event, "get_StringReference") : nullptr;
+    Il2CppObject* table = text ? CallByName(text, "get_TableReference") : nullptr;
+    if (!table)
+        return false;
+    uint32_t align;
+    int32_t size = il2cpp_class_value_size(il2cpp_object_get_class(table), &align);
+    if (size <= 0 || size > 256)
+        return false;
+    uint8_t* data = (uint8_t*)il2cpp_object_unbox(table);
+    g_loc.tableRef.assign(data, data + size);
+    g_loc.attrName = StrW((Il2CppString*)CallByName(view, "get_AttributeName"));
+    g_loc.keyFormat = StrW((Il2CppString*)CallByName(view, "get_KeyFormat"));
+    g_loc.underscores = BoolCall(view, "get_ReplaceWhiteSpaceWithUnderscores");
+    const MethodInfo* getName = FindMethod(il2cpp_object_get_class(table), "get_TableCollectionName", 0);
+    Il2CppObject* name = getName ? Call(getName, data, {}) : nullptr;  // struct: call with the unboxed pointer
+    Log("Localization: table=\"%s\" attribute=\"%s\" format=\"%s\" underscores=%d",
+        Narrow(StrW((Il2CppString*)name)).c_str(), Narrow(g_loc.attrName).c_str(), Narrow(g_loc.keyFormat).c_str(),
+        (int)g_loc.underscores);
+    return true;
+}
 
 static void InitLocalization() {
     if (g_loc.tried)
@@ -32,32 +57,12 @@ static void InitLocalization() {
         return;
     }
     const MethodInfo* fa = FindMethod(g_classes.resources, "FindObjectsOfTypeAll", 1, {"Type"});
-    for (Il2CppObject* o : ListItems(fa ? Call(fa, nullptr, {TypeObject(liv)}) : nullptr)) {
-        Il2CppObject* lse = CallByName(o, "get_LocalizeStringEvent");
-        Il2CppObject* ls = lse ? CallByName(lse, "get_StringReference") : nullptr;
-        bool ok;
-        Il2CppObject* tr = ls ? CallByName(ls, "get_TableReference", {}, &ok) : nullptr;
-        if (!tr)
-            continue;
-        uint32_t al;
-        int32_t sz = il2cpp_class_value_size(il2cpp_object_get_class(tr), &al);
-        if (sz <= 0 || sz > 256)
-            continue;
-        g_loc.tableRef.assign((uint8_t*)il2cpp_object_unbox(tr), (uint8_t*)il2cpp_object_unbox(tr) + sz);
-        g_loc.attrName = StrW((Il2CppString*)CallByName(o, "get_AttributeName"));
-        g_loc.keyFormat = StrW((Il2CppString*)CallByName(o, "get_KeyFormat"));
-        g_loc.underscores = BoolCall(o, "get_ReplaceWhiteSpaceWithUnderscores");
-        const MethodInfo* gtn = FindMethod(il2cpp_object_get_class(tr), "get_TableCollectionName", 0);
-        Il2CppObject* tname =
-            gtn ? Call(gtn, il2cpp_object_unbox(tr), {}) : nullptr;  // struct: call with the unboxed pointer
-        Log("Localization: table=\"%s\" attribute=\"%s\" format=\"%s\" underscores=%d",
-            Narrow(StrW((Il2CppString*)tname)).c_str(), Narrow(g_loc.attrName).c_str(), Narrow(g_loc.keyFormat).c_str(),
-            (int)g_loc.underscores);
-        g_loc.ok = true;
-        break;
-    }
-    if (!g_loc.ok)
-        Log("Localization: no item view with a string table found");
+    for (Il2CppObject* view : ListItems(fa ? Call(fa, nullptr, {TypeObject(liv)}) : nullptr))
+        if (ReadItemView(view)) {
+            g_loc.ok = true;
+            return;
+        }
+    Log("Localization: no item view with a string table found");
 }
 
 static std::wstring AttributeValue(Il2CppObject* def, const std::wstring& attr) {
@@ -126,10 +131,7 @@ Il2CppObject* FindLocale(const char* prefix) {
     return hit;
 }
 
-std::wstring Translate(Il2CppObject* def, const std::wstring& id) {
-    InitLocalization();
-    if (!g_loc.ok)
-        return L"";
+static std::wstring TranslationKey(Il2CppObject* def, const std::wstring& id) {
     std::wstring value = g_loc.attrName.empty() ? id : AttributeValue(def, g_loc.attrName);
     if (value.empty())
         value = id;
@@ -140,38 +142,43 @@ std::wstring Translate(Il2CppObject* def, const std::wstring& id) {
     else if (p != std::wstring::npos)
         key.replace(p, 3, value);
     if (g_loc.underscores)
-        for (auto& ch : key)
-            if (ch == L' ')
-                ch = L'_';
-    bool ok;
+        std::replace(key.begin(), key.end(), L' ', L'_');
+    return key;
+}
+
+// Asks the game for a text. ok is false if a call failed, not if there is no translation.
+static std::wstring LocalizedText(const std::wstring& key, bool& ok) {
     Il2CppObject* entry = Call(g_loc.entryFromString, nullptr, {il2cpp_string_new(Narrow(key).c_str())}, &ok);
-    if (!ok || !entry) {
-        if (++g_loc.fails > 15 && g_loc.hits == 0)
-            g_loc.ok = false;
+    ok = ok && entry;
+    if (!ok)
         return L"";
-    }
-    Il2CppObject* ls = il2cpp_object_new(g_loc.locStringClass);
-    std::vector<uint8_t> tr = g_loc.tableRef;
-    Call(g_loc.lsCtor, ls, {tr.data(), il2cpp_object_unbox(entry)}, &ok);
-    if (!ok) {
-        if (++g_loc.fails > 15 && g_loc.hits == 0)
-            g_loc.ok = false;
+    Il2CppObject* text = il2cpp_object_new(g_loc.locStringClass);
+    std::vector<uint8_t> table = g_loc.tableRef;
+    Call(g_loc.lsCtor, text, {table.data(), il2cpp_object_unbox(entry)}, &ok);
+    if (!ok)
         return L"";
-    }
     if (g_language.choice != 0 && g_language.locale)
-        if (const MethodInfo* so = FindMethodPrefix(g_loc.locStringClass, "set_LocaleOverride", {"Locale"}))
-            Call(so, ls, {g_language.locale});
-    Il2CppObject* s = Call(g_loc.lsGet, ls, {}, &ok);
-    std::wstring res = ok ? StrW((Il2CppString*)s) : L"";
+        if (const MethodInfo* set = FindMethodPrefix(g_loc.locStringClass, "set_LocaleOverride", {"Locale"}))
+            Call(set, text, {g_language.locale});
+    Il2CppObject* s = Call(g_loc.lsGet, text, {}, &ok);
+    return ok ? StrW((Il2CppString*)s) : L"";
+}
+
+std::wstring Translate(Il2CppObject* def, const std::wstring& id) {
+    InitLocalization();
+    if (!g_loc.ok)
+        return L"";
+    const std::wstring key = TranslationKey(def, id);
+    bool ok;
+    std::wstring res = LocalizedText(key, ok);
     if (!ok && ++g_loc.fails > 15 && g_loc.hits == 0) {
         g_loc.ok = false;
         Log("Localization disabled (only errors)");
     }
-    if (res.rfind(L"No translation found", 0) == 0 || res == key)
-        res.clear();
-    if (!res.empty())
-        g_loc.hits++;
-    if (g_loc.logged < 4 && !res.empty()) {
+    if (res.empty() || res.rfind(L"No translation found", 0) == 0 || res == key)
+        return L"";
+    g_loc.hits++;
+    if (g_loc.logged < 4) {
         g_loc.logged++;
         Log("Localization: %s -> %s", Narrow(key).c_str(), Narrow(res).c_str());
     }

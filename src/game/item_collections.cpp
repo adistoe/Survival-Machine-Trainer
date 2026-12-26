@@ -151,58 +151,70 @@ static float DefaultDurability(Il2CppObject* def) {
     return 100.0f;
 }
 
-int NetAddNew(Il2CppObject* coll, Il2CppObject* def, int amount) {
+static const int MAX_UNIQUE = 200;  // items with a durability that are added at once
+
+static int AddNewLocally(Il2CppObject* coll, Il2CppObject* def, int amount) {
+    const int before = CollAmountOfDef(coll, def);
+    const bool unique = IsUniqueDef(def);
+    const int loops = unique ? std::min(amount, MAX_UNIQUE) : 1;
+    for (int i = 0; i < loops; i++) {
+        Il2CppObject* item = CreateItemFor(def);
+        if (!item || !LocalAdd(coll, item, unique ? 1 : amount))
+            break;
+    }
+    const int after = CollAmountOfDef(coll, def);
+    return (before >= 0 && after >= 0) ? std::max(0, after - before) : 0;
+}
+
+static int AddNewStack(Il2CppObject* coll, Il2CppObject* def, int amount) {
     Il2CppClass* k = il2cpp_object_get_class(coll);
-    int before = CollAmountOfDef(coll, def);
-    if (IsLocalColl(coll)) {
-        bool unique = IsUniqueDef(def);
-        int loops = unique ? std::min(amount, 200) : 1;
-        for (int i = 0; i < loops; i++) {
-            Il2CppObject* item = CreateItemFor(def);
-            if (!item || !LocalAdd(coll, item, unique ? 1 : amount))
-                break;
-        }
+    const int before = CollAmountOfDef(coll, def);
+    int32_t a = amount;
+    bool ok;
+    if (const MethodInfo* m = FindMethodPrefix(k, "AddItemNetworked", {"ItemDefinition", "Int32"})) {
+        Call(m, coll, {def, &a}, &ok);
         int after = CollAmountOfDef(coll, def);
-        return (before >= 0 && after >= 0) ? std::max(0, after - before) : 0;
+        if (ok && before >= 0 && after > before)
+            return after - before;
     }
-    if (!IsUniqueDef(def)) {
-        if (const MethodInfo* m = FindMethodPrefix(k, "AddItemNetworked", {"ItemDefinition", "Int32"})) {
-            int32_t a = amount;
-            bool ok;
-            Call(m, coll, {def, &a}, &ok);
-            int after = CollAmountOfDef(coll, def);
-            if (ok && before >= 0 && after > before)
-                return after - before;
-        }
-        if (const MethodInfo* m =
-                FindMethodPrefix(k, "CreateNewStackItemNetworked", {"ItemDefinition", "Int32", "Boolean"})) {
-            int32_t a = amount;
-            bool notify = true, ok;
-            Call(m, coll, {def, &a, &notify}, &ok);
-            int after = CollAmountOfDef(coll, def);
-            if (ok && before >= 0)
-                return std::max(0, after - before);
-        }
-        if (g_lastError.empty())
-            g_lastError = "rejected by the game (storage full?)";
-        return 0;
+    if (const MethodInfo* m =
+            FindMethodPrefix(k, "CreateNewStackItemNetworked", {"ItemDefinition", "Int32", "Boolean"})) {
+        bool notify = true;
+        Call(m, coll, {def, &a, &notify}, &ok);
+        int after = CollAmountOfDef(coll, def);
+        if (ok && before >= 0)
+            return std::max(0, after - before);
     }
-    // Create unique items (tools, weapons ...) one by one.
-    const MethodInfo* m = FindMethodPrefix(k, "CreateNewUniqueItemNetworked", {"ItemDefinition", "Single", "Boolean"});
+    if (g_lastError.empty())
+        g_lastError = "rejected by the game (storage full?)";
+    return 0;
+}
+
+// Creates unique items (tools, weapons ...) one by one.
+static int AddNewUnique(Il2CppObject* coll, Il2CppObject* def, int amount) {
+    const int before = CollAmountOfDef(coll, def);
+    const MethodInfo* m = FindMethodPrefix(il2cpp_object_get_class(coll), "CreateNewUniqueItemNetworked",
+                                           {"ItemDefinition", "Single", "Boolean"});
     if (!m) {
         g_lastError = "CreateNewUniqueItemNetworked not found";
         return 0;
     }
     float dur = DefaultDurability(def);
-    int n = std::min(amount, 200);
+    const int n = std::min(amount, MAX_UNIQUE);
     for (int i = 0; i < n; i++) {
         bool notify = (i == n - 1), ok;
         Call(m, coll, {def, &dur, &notify}, &ok);
         if (!ok)
             break;
     }
-    int after = CollAmountOfDef(coll, def);
+    const int after = CollAmountOfDef(coll, def);
     return (before >= 0 && after >= 0) ? after - before : n;
+}
+
+int NetAddNew(Il2CppObject* coll, Il2CppObject* def, int amount) {
+    if (IsLocalColl(coll))
+        return AddNewLocally(coll, def, amount);
+    return IsUniqueDef(def) ? AddNewUnique(coll, def, amount) : AddNewStack(coll, def, amount);
 }
 
 void NotifyCollChanged(Il2CppObject* coll) {
