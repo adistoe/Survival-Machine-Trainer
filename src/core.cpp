@@ -19,7 +19,7 @@
 #include <cstdarg>
 #include <cwctype>
 #include "il2cpp_api.h"
-#include "loader_api.h"
+#include "loader/loader_api.h"
 #include "ui_strings.h"
 
 static const wchar_t* VERSION = L"v1.1.0";

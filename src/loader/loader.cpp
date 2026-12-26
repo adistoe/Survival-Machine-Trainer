@@ -3,7 +3,7 @@
 // is running ("Reload" button or starting SMTrainer.exe again).
 #include <windows.h>
 #include <cstdio>
-#include "loader_api.h"
+#include "loader/loader_api.h"
 
 static HMODULE g_self;
 static LoaderApi g_api;
