@@ -1,13 +1,13 @@
 //! Drawing.
 
 use trainer_common::wide::wide;
-use windows_sys::Win32::Foundation::{COLORREF, POINT, RECT};
+use windows_sys::Win32::Foundation::{COLORREF, POINT, RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontIndirectW, CreatePen,
     CreateSolidBrush, DRAW_TEXT_FORMAT, DeleteDC, DeleteObject, DrawFocusRect, DrawTextW, FillRect,
-    GetDC, GetStockObject, HBRUSH, HDC, HFONT, HGDIOBJ, LOGFONTW, LineTo, MoveToEx, NULL_PEN,
-    PS_SOLID, Polygon, ReleaseDC, RoundRect, SRCCOPY, SelectObject, SetBkMode, SetTextColor,
-    TRANSPARENT,
+    GetDC, GetStockObject, GetTextExtentPoint32W, HBRUSH, HDC, HFONT, HGDIOBJ, LOGFONTW, LineTo,
+    MoveToEx, NULL_PEN, PS_SOLID, Polygon, ReleaseDC, RoundRect, SRCCOPY, SelectObject, SetBkMode,
+    SetTextColor, TRANSPARENT,
 };
 
 use super::Window;
@@ -157,6 +157,16 @@ impl Canvas {
         let text = wide(text);
         // SAFETY: The text is zero-terminated.
         unsafe { DrawTextW(self.0, text.as_ptr(), -1, &mut rect, format) };
+    }
+
+    pub fn text_size(self, text: &str) -> SIZE {
+        let text = wide(text);
+        let mut size = SIZE::default();
+        // SAFETY: The length matches the text without its zero.
+        unsafe {
+            GetTextExtentPoint32W(self.0, text.as_ptr(), text.len() as i32 - 1, &mut size);
+        }
+        size
     }
 
     /// Draws into a picture first and shows it at once, so that nothing flickers.

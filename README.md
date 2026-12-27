@@ -146,7 +146,7 @@ The EXE and both DLLs are in `target/release`.
 An example draws the window with invented inventories for the screenshot:
 
 ```powershell
-cargo run --example demo -- <existing folder> 1354 1310 en
+cargo run --example demo -- <existing folder> 1354 900 en
 ```
 
 ### Tests and static analysis

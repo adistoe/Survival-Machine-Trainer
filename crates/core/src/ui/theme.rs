@@ -56,9 +56,9 @@ impl Theme {
         let mut font = normal;
         font.lfWeight = FW_SEMIBOLD as i32;
         let bold = Object::font(&font);
-        font.lfHeight = normal.lfHeight * 5 / 4;
+        font.lfHeight = normal.lfHeight * 9 / 8;
         let section = Object::font(&font);
-        font.lfHeight = normal.lfHeight * 2;
+        font.lfHeight = normal.lfHeight * 3 / 2;
         Self {
             dpi,
             font: Object::font(&normal),

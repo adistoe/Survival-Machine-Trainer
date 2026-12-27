@@ -21,6 +21,7 @@ use super::options::{Kind, OptionInfo};
 use super::state::State;
 use crate::game::options::Id;
 use crate::settings::Settings;
+use crate::win::gdi::WindowCanvas;
 use crate::win::{Combo, Window};
 
 /// The sections below the tables.
@@ -81,6 +82,28 @@ fn is_placed_apart(option: &OptionInfo) -> bool {
     matches!(option.id, Id::Calm | Id::FreezeTime | Id::Weather)
 }
 
+// Sizes in pixels at 100 %
+/// Around the cards
+const MARGIN: i32 = 10;
+/// Between two cards
+const CARD_GAP: i32 = 6;
+/// Left and right of the content of a card
+const SIDE: i32 = 12;
+/// Above and below the content of a card
+const PADDING: i32 = 8;
+/// The title row of a table
+const TABLE_HEAD: i32 = 36;
+/// The height of a button
+const ROW: i32 = 26;
+/// From one row of controls to the next
+const LINE: i32 = 30;
+/// From one check box to the next
+const CHECK: i32 = 22;
+const TEXT: i32 = 18;
+/// Between two buttons
+const GAP: i32 = 6;
+const STATUS_BAR: i32 = 34;
+
 fn div_ceil(a: i32, b: i32) -> i32 {
     (a + b - 1) / b
 }
@@ -102,13 +125,8 @@ struct Arrangement<'a> {
     /// The width of the panel
     panel: i32,
     margin: i32,
-    /// Inside a card
-    padding: i32,
-    gap: i32,
-    /// The title row of a table
-    head: i32,
-    /// The height of a button
-    row: i32,
+    /// Left and right inside a card
+    side: i32,
 }
 
 impl<'a> Arrangement<'a> {
@@ -117,11 +135,8 @@ impl<'a> Arrangement<'a> {
             ui,
             moves: moves.map(Cell::new),
             panel,
-            margin: ui.s(16),
-            padding: ui.s(18),
-            gap: ui.s(14),
-            head: ui.s(50),
-            row: ui.s(34),
+            margin: ui.s(MARGIN),
+            side: ui.s(SIDE),
         }
     }
 
@@ -159,8 +174,28 @@ impl<'a> Arrangement<'a> {
         self.defer(window, (x, y, width, height), SWP_SHOWWINDOW);
     }
 
-    fn put_search(&self, search: Search, x: i32, y: i32, width: i32, height: i32) {
-        self.put(search.field, x, y, width, height);
+    /// A button in a row that starts at `y`.
+    fn button(&self, window: Window, x: i32, y: i32, width: i32) {
+        self.put(window, x, y, width, self.s(ROW));
+    }
+
+    /// A text in a row that starts at `y`.
+    fn text(&self, window: Window, x: i32, y: i32, width: i32) {
+        self.put(window, x, y + self.s(5), width, self.s(TEXT));
+    }
+
+    /// A check box in a row that starts at `y`.
+    fn check(&self, window: Window, x: i32, y: i32, width: i32) {
+        self.put(window, x, y + self.s(3), width, self.s(20));
+    }
+
+    /// An input field in a row that starts at `y`.
+    fn field(&self, window: Window, x: i32, y: i32, width: i32) {
+        self.put(window, x, y + self.s(2), width, self.s(22));
+    }
+
+    fn search(&self, search: Search, x: i32, y: i32, width: i32) {
+        self.field(search.field, x, y, width);
         let flags = if search.has_text() {
             SWP_SHOWWINDOW
         } else {
@@ -168,16 +203,16 @@ impl<'a> Arrangement<'a> {
         };
         let place = (
             x + width - self.s(21),
-            y + self.s(3),
+            y + self.s(5),
             self.s(18),
-            height - self.s(6),
+            self.s(16),
         );
         self.defer(search.cross, place, flags);
     }
 
-    /// The height of a drop-down list includes its open list.
-    fn put_combo(&self, combo: Combo, x: i32, y: i32, width: i32) {
-        self.put(combo.0, x, y, width, self.s(200));
+    /// A drop-down list in a row that starts at `y`. The height includes the open list.
+    fn combo(&self, combo: Combo, x: i32, y: i32, width: i32) {
+        self.put(combo.0, x, y + self.s(1), width, self.s(200));
     }
 
     fn hide(&self, window: Window) {
@@ -204,33 +239,38 @@ impl<'a> Arrangement<'a> {
         if !is_measuring {
             self.ui.layout.cards.set(cards);
         }
-        y + self.s(4) - top
+        y + self.s(2) - top
     }
 
-    fn title_bar(&self, y: i32) -> i32 {
+    fn title_bar(&self, top: i32) -> i32 {
         let bar = &self.ui.controls.title;
-        let mut x = self.panel - self.margin;
+        let y = top + self.s(6);
+        let mut right = self.panel - self.margin;
         for button in [bar.reload, bar.diagnostics] {
-            x -= self.s(110);
-            self.put(button, x, y + self.s(20), self.s(110), self.row);
-            x -= self.s(8);
+            right -= self.s(100);
+            self.button(button, right, y, self.s(100));
+            right -= self.s(GAP);
         }
-        x -= self.s(142);
-        self.put_combo(bar.language, x, y + self.s(24), self.s(136));
+        right -= self.s(136);
+        self.combo(bar.language, right, y, self.s(136));
         if self.panel >= self.s(960) {
-            x -= self.s(66);
-            let (width, height) = (self.s(60), self.s(20));
-            self.put(bar.language_label, x, y + self.s(28), width, height);
+            right -= self.s(66);
+            self.text(bar.language_label, right, y, self.s(60));
         } else {
             // No room for the label in a narrow window
             self.hide(bar.language_label);
         }
-        let width = x - self.margin - self.s(12);
-        let title = self.margin + self.s(2);
-        self.put(bar.title, title, y + self.s(12), width, self.s(32));
-        let version = self.margin + self.s(3);
-        self.put(bar.version, version, y + self.s(44), width, self.s(18));
-        y + self.s(74)
+        let title = {
+            let screen = WindowCanvas::new(self.ui.content);
+            let _font = screen.canvas.select(&self.ui.theme.title);
+            screen.canvas.text_size(&bar.title.text()).cx + self.s(4)
+        };
+        let left = self.margin + self.s(2);
+        self.put(bar.title, left, y, title, self.s(ROW));
+        let version = left + title + self.s(8);
+        let width = right - version - self.s(12);
+        self.put(bar.version, version, y + self.s(7), width, self.s(TEXT));
+        y + self.s(ROW + 6)
     }
 
     /// Tells guests why something is greyed out.
@@ -240,7 +280,7 @@ impl<'a> Arrangement<'a> {
             self.hide(notice);
             return y;
         }
-        let height = self.s(40);
+        let height = self.s(28);
         cards.push(Card {
             rect: RECT {
                 left: self.margin,
@@ -252,177 +292,102 @@ impl<'a> Arrangement<'a> {
             divider: None,
             is_notice: true,
         });
-        let width = self.inner() - 2 * self.padding;
-        let x = self.margin + self.padding;
-        self.put(notice, x, y + self.s(11), width, self.s(20));
-        y + height + self.gap
+        let width = self.inner() - 2 * self.side;
+        self.text(notice, self.margin + self.side, y, width);
+        y + height + self.s(CARD_GAP)
     }
 
     fn table_card(&self, area: Area, table_height: i32) -> Card {
         let Area { x, y, width } = area;
+        let head = self.s(TABLE_HEAD);
         Card {
             rect: RECT {
                 left: x,
                 top: y,
                 right: x + width,
-                bottom: y + self.head + table_height,
+                bottom: y + head + table_height,
             },
-            head: self.head,
+            head,
             divider: None,
             is_notice: false,
         }
     }
 
+    /// The title of a table and the table itself, which leaves some room below it.
+    fn table(&self, title: Window, title_width: i32, list: Window, area: Area, height: i32) {
+        let Area { x, y, width } = area;
+        let (top, line) = (y + self.s(7), self.s(22));
+        self.put(title, x + self.side, top, title_width, line);
+        let top = y + self.s(TABLE_HEAD) + 1;
+        self.put(list, x + 1, top, width - 2, height);
+    }
+
     fn inventories(&self, area: Area, table_height: i32) {
         let controls = &self.ui.controls.inventories;
-        let Area { x, y, width } = area;
-        let title = x + self.padding;
-        let (top, height) = (y + self.s(14), self.s(24));
-        self.put(controls.inventories_title, title, top, self.s(186), height);
-        let search = self.s(210);
-        self.put_search(
-            controls.inventory_search,
-            x + search,
-            y + self.s(13),
-            width - search - self.padding,
-            height,
-        );
-        self.put(
-            controls.inventories.list.0,
-            x + 1,
-            y + self.head + 1,
-            width - 2,
-            table_height - self.s(8),
-        );
+        let list = controls.inventories.list.0;
+        let height = table_height - self.s(6);
+        let title = self.s(168);
+        self.table(controls.inventories_title, title, list, area, height);
+        let search = self.side + title + self.s(8);
+        let width = area.width - search - self.side;
+        let y = area.y + self.s(5);
+        self.search(controls.inventory_search, area.x + search, y, width);
     }
 
     fn items(&self, area: Area, table_height: i32) {
         let controls = &self.ui.controls.inventories;
-        let Area { x, y, width } = area;
-        let buttons = self.s(108);
-        let (left, inner) = (x + self.padding, width - 2 * self.padding);
-        let title = self.s(60);
-        self.put(
-            controls.items_title,
-            left,
-            y + self.s(14),
-            title,
-            self.s(24),
-        );
-        self.put(
-            controls.items_of,
-            left + self.s(64),
-            y + self.s(18),
-            inner - self.s(222),
-            self.s(18),
-        );
-        self.put_search(
-            controls.item_search,
-            left + inner - self.s(150),
-            y + self.s(13),
-            self.s(150),
-            self.s(24),
-        );
-        self.put(
-            controls.items.list.0,
-            x + 1,
-            y + self.head + 1,
-            width - 2,
-            table_height - buttons,
-        );
+        let buttons = self.s(LINE + ROW + 2 * PADDING);
+        let (title, list) = (self.s(48), controls.items.list.0);
+        let height = table_height - buttons;
+        self.table(controls.items_title, title, list, area, height);
+        let (left, inner) = (area.x + self.side, area.width - 2 * self.side);
+        let (search, y) = (self.s(150), area.y + self.s(5));
+        let of = inner - title - search - self.s(8);
+        self.text(controls.items_of, left + title, y, of);
+        self.search(controls.item_search, left + inner - search, y, search);
 
-        let mut y = y + self.head + table_height - buttons + self.s(16);
-        let gap = self.s(8);
-        let half = (inner - self.s(182) - gap) / 2;
-        let label = (self.s(96), self.s(20));
-        self.put(controls.amount_label, left, y + gap, label.0, label.1);
-        let field = left + self.s(98);
-        self.put(
-            controls.amount,
-            field,
-            y + self.s(5),
-            self.s(74),
-            self.s(24),
-        );
-        self.put(controls.set_amount, left + self.s(182), y, half, self.row);
-        self.put(
-            controls.delete,
-            left + self.s(190) + half,
-            y,
-            inner - self.s(190) - half,
-            self.row,
-        );
-        y += self.row + gap;
+        let gap = self.s(GAP);
+        let mut y = area.y + self.s(TABLE_HEAD + PADDING) + height;
+        self.text(controls.amount_label, left, y, self.s(84));
+        self.field(controls.amount, left + self.s(86), y, self.s(60));
+        let start = self.s(154);
+        let half = (inner - start - gap) / 2;
+        self.button(controls.set_amount, left + start, y, half);
+        self.button(controls.delete, left + inner - half, y, half);
+        y += self.s(LINE);
         let third = (inner - gap) / 3;
-        self.put(controls.repair, left, y, third, self.row);
-        self.put(
-            controls.repair_all,
-            left + third + gap,
-            y,
-            inner - third - gap,
-            self.row,
-        );
+        self.button(controls.repair, left, y, third);
+        let all = third + gap;
+        self.button(controls.repair_all, left + all, y, inner - all);
     }
 
-    fn catalog(&self, area: Area, table_height: i32, search: i32) {
+    fn catalog(&self, area: Area, table_height: i32) {
         let controls = &self.ui.controls.inventories;
-        let Area { x, y, width } = area;
-        let buttons = self.s(66);
-        let left = x + self.padding;
-        self.put(
-            controls.catalog_title,
-            left,
-            y + self.s(14),
-            self.s(130),
-            self.s(24),
-        );
-        self.put_search(
-            controls.catalog_search,
-            x + search,
-            y + self.s(13),
-            width - search - self.padding,
-            self.s(24),
-        );
-        self.put(
-            controls.catalog.list.0,
-            x + 1,
-            y + self.head + 1,
-            width - 2,
-            table_height - buttons,
-        );
+        let (title, list) = (self.s(130), controls.catalog.list.0);
+        let height = table_height - self.s(ROW + 2 * PADDING);
+        self.table(controls.catalog_title, title, list, area, height);
+        let left = area.x + self.side;
+        let search = title + self.s(8);
+        let width = area.width - 2 * self.side - search;
+        let y = area.y + self.s(5);
+        self.search(controls.catalog_search, left + search, y, width);
 
-        let inner = (width - 2 * self.padding).min(self.s(420));
-        let y = y + self.head + table_height - buttons + self.s(16);
-        let half = (inner - self.s(144) - self.s(8)) / 2;
-        let label = (self.s(60), self.s(20));
-        self.put(
-            controls.add_amount_label,
-            left,
-            y + self.s(8),
-            label.0,
-            label.1,
-        );
-        self.put(
-            controls.add_amount,
-            left + self.s(62),
-            y + self.s(5),
-            self.s(72),
-            self.s(24),
-        );
-        self.put(controls.add, left + self.s(144), y, half, self.row);
-        self.put(
-            controls.find,
-            left + self.s(152) + half,
-            y,
-            inner - self.s(152) - half,
-            self.row,
-        );
+        let gap = self.s(GAP);
+        let inner = (area.width - 2 * self.side).min(self.s(420));
+        let y = area.y + self.s(TABLE_HEAD + PADDING) + height;
+        self.text(controls.add_amount_label, left, y, self.s(54));
+        self.field(controls.add_amount, left + self.s(56), y, self.s(54));
+        let start = self.s(118);
+        let add = (inner - start - gap) * 3 / 5;
+        self.button(controls.add, left + start, y, add);
+        let find = start + add + gap;
+        self.button(controls.find, left + find, y, inner - find);
     }
 
     /// Three cards side by side, or the third one below the others in a narrow window.
     fn tables(&self, y: i32, table_height: i32, cards: &mut Vec<Card>) -> i32 {
         let is_wide = self.panel >= self.s(1080);
-        let (inner, gap) = (self.inner(), self.gap);
+        let (inner, gap) = (self.inner(), self.s(CARD_GAP));
         let width = if is_wide {
             (inner - 2 * gap) * 36 / 100
         } else {
@@ -441,94 +406,88 @@ impl<'a> Arrangement<'a> {
         self.items(second, table_height);
         cards.push(self.table_card(first, table_height));
         cards.push(self.table_card(second, table_height));
-        let below = y + self.head + table_height + gap;
-        let (third, height, search) = if is_wide {
+        let head = self.s(TABLE_HEAD);
+        let (third, height) = if is_wide {
             let area = Area {
                 x: second.x + width + gap,
                 width: inner - 2 * gap - 2 * width,
                 y,
             };
-            (area, table_height, self.s(152))
+            (area, table_height)
         } else {
             let area = Area {
                 x: self.margin,
-                y: below,
+                y: y + head + table_height + gap,
                 width: inner,
             };
-            (area, self.s(290), self.s(210))
+            (area, self.s(200))
         };
-        self.catalog(third, height, search);
+        self.catalog(third, height);
         cards.push(self.table_card(third, height));
-        third.y + self.head + height + gap
+        third.y + head + height + gap
     }
 
-    fn main_action(&self, title: Window, hint: Window, button: Window, area: Area) {
-        let Area { x, y, width } = area;
-        self.put(title, x, y, width, self.s(22));
-        self.put(hint, x, y + self.s(26), width, self.s(20));
-        let button_width = self.s(210).min(width);
-        self.put(button, x, y + self.s(54), button_width, self.s(36));
+    /// The hint is next to the title if there is room, otherwise below it.
+    fn main_action(&self, title: Window, hint: Window, button: Window, area: Area) -> i32 {
+        let Area { x, mut y, width } = area;
+        let height = self.s(TEXT);
+        let beside = self.s(72);
+        if width >= self.s(480) {
+            self.put(title, x, y, beside, height);
+            self.put(hint, x + beside, y, width - beside, height);
+        } else {
+            self.put(title, x, y, width, height);
+            y += self.s(TEXT + 2);
+            self.put(hint, x, y, width, height);
+        }
+        y += self.s(TEXT + 4);
+        self.button(button, x, y, self.s(180));
+        y + self.s(LINE)
     }
 
     /// Button and number are next to "Kill all zombies" if there is room, otherwise below the types.
     fn spawning(&self, area: Area) -> i32 {
         let controls = &self.ui.controls.world;
         let Area { x, y, width } = area;
-        let columns = (width / self.s(145)).clamp(1, 4);
+        let columns = (width / self.s(125)).clamp(1, 4);
         let column = width / columns;
         let count = controls.zombie_types.len() as i32;
         for (index, check) in (0..).zip(controls.zombie_types) {
             let left = x + index % columns * column;
-            let top = y + index / columns * self.s(28);
-            self.put(check, left, top, column - self.s(6), self.s(24));
+            let top = y + index / columns * self.s(CHECK);
+            self.check(check, left, top, column - self.s(6));
         }
-        let mut end = y + div_ceil(count, columns) * self.s(28) + self.s(6);
-        let is_beside = width >= self.s(560);
+        let mut end = y + div_ceil(count, columns) * self.s(CHECK) + self.s(4);
+        let is_beside = width >= self.s(480);
         let (left, top) = if is_beside {
-            (x + self.s(218), y - self.s(50))
+            (x + self.s(180 + GAP), y - self.s(LINE))
         } else {
             (x, end)
         };
-        self.put(controls.spawn, left, top, self.s(190), self.s(36));
-        let label = left + self.s(202);
-        self.put(
-            controls.spawn_label,
-            label,
-            top + self.s(9),
-            self.s(60),
-            self.s(20),
-        );
-        let count = left + self.s(264);
-        self.put(
-            controls.spawn_count,
-            count,
-            top + self.s(6),
-            self.s(54),
-            self.s(24),
-        );
+        self.button(controls.spawn, left, top, self.s(160));
+        self.text(controls.spawn_label, left + self.s(172), top, self.s(54));
+        self.field(controls.spawn_count, left + self.s(228), top, self.s(50));
         if !is_beside {
-            end += self.s(44);
+            end += self.s(LINE);
         }
         if let Some(calm) = self.ui.controls.option(Id::Calm) {
-            self.put(calm.field, x, end + self.s(2), width, self.s(24));
+            self.check(calm.field, x, end, width);
         }
-        end + self.s(34)
+        end + self.s(ROW)
     }
 
     /// Check boxes or numbers of a section, in as many columns as fit.
     fn options(&self, section: Section, are_checks: bool, area: Area) -> i32 {
         let Area { x, y, width } = area;
         // Three numbers have to fit into the left half.
-        let (label, most) = match section {
-            Section::World => (self.s(114), 3),
-            Section::Player | Section::Activity => (self.s(132), 5),
+        let (label, least, most) = match section {
+            Section::World if are_checks => (0, 212, 3),
+            Section::World => (114, 188, 3),
+            Section::Player | Section::Activity => (132, 212, 6),
         };
-        let (row, least) = if are_checks {
-            (self.s(28), self.s(250))
-        } else {
-            (self.s(34), label + self.s(74))
-        };
-        let columns = (width / least).clamp(1, most);
+        let label = self.s(label);
+        let row = self.s(if are_checks { CHECK } else { LINE });
+        let columns = (width / self.s(least)).clamp(1, most);
         let column = width / columns;
         let options = self.ui.controls.options().filter(|(option, _)| {
             option.section == section && option.is_check() == are_checks && !is_placed_apart(option)
@@ -538,123 +497,115 @@ impl<'a> Arrangement<'a> {
             count = index + 1;
             let (left, top) = (x + index % columns * column, y + index / columns * row);
             if matches!(option.kind, Kind::Check) {
-                self.put(controls.field, left, top, column - self.s(8), self.s(24));
+                self.check(controls.field, left, top, column - self.s(6));
                 continue;
             }
-            let text = top + self.s(6);
             if let Some(control) = controls.label {
-                self.put(control, left, text, label - self.s(2), self.s(20));
+                self.text(control, left, top, label - self.s(2));
             }
             let field = left + label;
-            self.put(
-                controls.field,
-                field,
-                top + self.s(2),
-                self.s(50),
-                self.s(24),
-            );
+            self.field(controls.field, field, top, self.s(50));
             if let Some(unit) = controls.unit {
-                self.put(unit, field + self.s(54), text, self.s(18), self.s(20));
+                self.text(unit, field + self.s(54), top, self.s(18));
             }
         }
         if count == 0 {
             return y;
         }
-        y + div_ceil(count, columns) * row + self.s(6)
+        y + div_ceil(count, columns) * row + self.s(4)
     }
 
-    fn player_action(&self, button: Window, hint: Window, area: Area) -> i32 {
+    fn player_action(&self, button: Window, hint: Window, area: Area) {
         let Area { x, y, width } = area;
-        self.put(button, x, y + self.s(2), self.s(240), self.s(36));
-        let left = self.s(254);
-        self.put(hint, x + left, y + self.s(11), width - left, self.s(20));
-        y + self.s(44)
+        self.button(button, x, y, self.s(210));
+        let left = self.s(220);
+        self.text(hint, x + left, y, width - left);
     }
 
+    /// The two buttons are side by side if there is room.
     fn player_section(&self, mut area: Area) -> i32 {
         let controls = &self.ui.controls.player;
         area.y = self.options(Section::Player, true, area);
         area.y = self.options(Section::Player, false, area);
-        area.y = self.player_action(controls.teleport, controls.teleport_hint, area);
-        self.player_action(controls.blueprints, controls.blueprints_hint, area)
+        let mut second = area;
+        if area.width >= self.s(1160) {
+            area.width /= 2;
+            second.x += area.width;
+            second.width -= area.width;
+        } else {
+            second.y += self.s(LINE);
+        }
+        self.player_action(controls.teleport, controls.teleport_hint, area);
+        self.player_action(controls.blueprints, controls.blueprints_hint, second);
+        second.y + self.s(ROW)
     }
 
-    /// The weather is in the right half if there is room, otherwise below the time.
-    fn time_and_weather(&self, area: Area, right: i32) -> i32 {
+    /// The weather is next to the time if there is room, otherwise below it.
+    fn time_and_weather(&self, area: Area, middle: i32) -> i32 {
         let controls = &self.ui.controls.world;
         let Area { x, mut y, width } = area;
-        let label = (self.s(84), self.s(20));
-        self.put(controls.time_label, x, y + self.s(8), label.0, label.1);
-        let mut left = x + self.s(86);
+        let label = self.s(84);
+        self.text(controls.time_label, x, y, label);
+        let mut left = x + label;
         for button in controls.times {
-            self.put(button, left, y, self.s(86), self.row);
-            left += self.s(92);
+            self.button(button, left, y, self.s(84));
+            left += self.s(84 + GAP);
         }
-        let top = y + self.s(5);
-        self.put(
-            controls.middle,
-            left + self.s(8),
-            top,
-            self.s(112),
-            self.s(24),
-        );
+        left += self.s(6);
+        self.check(controls.middle, left, y, self.s(110));
+        left += self.s(114);
         if let Some(freeze) = self.ui.controls.option(Id::FreezeTime) {
-            let left = left + self.s(122);
-            self.put(freeze.field, left, top, self.s(126), self.s(24));
+            self.check(freeze.field, left, y, self.s(126));
         }
-        let is_beside = width >= self.s(612);
-        if !is_beside {
-            y += self.s(42);
+        left = middle.max(left + self.s(138));
+        let list = self.s(206);
+        if left + label + list > x + width {
+            y += self.s(LINE);
+            left = x;
         }
-        let left = if is_beside { right } else { x };
         if let Some(weather) = self.ui.controls.option(Id::Weather) {
             if let Some(control) = weather.label {
-                self.put(control, left, y + self.s(8), label.0, label.1);
+                self.text(control, left, y, label);
             }
-            let combo = Combo(weather.field);
-            self.put_combo(combo, left + self.s(86), y + self.s(5), self.s(206));
+            self.combo(Combo(weather.field), left + label, y, list);
         }
-        y + self.s(42)
+        y + self.s(ROW)
     }
 
-    fn world_section(&self, y: i32, card: &mut Card) -> i32 {
+    fn world_section(&self, area: Area, card: &mut Card) -> i32 {
         let controls = &self.ui.controls.world;
         let half = self.inner() / 2;
         let mut left = Area {
-            x: self.margin + self.padding,
-            y,
-            width: half - 2 * self.padding,
+            width: half - 2 * self.side,
+            ..area
         };
         let mut right = Area {
             x: left.x + half,
             ..left
         };
-        self.main_action(
+        left.y = self.main_action(
             controls.machine_title,
             controls.machine_hint,
             controls.machine,
             left,
         );
-        self.main_action(
+        right.y = self.main_action(
             controls.zombies_title,
             controls.zombies_hint,
             controls.kill_all,
             right,
         );
-        left.y += self.s(104);
-        right.y = left.y;
         let spawning = self.spawning(right);
         left.y = self.options(Section::World, true, left);
-        left.y = self.options(Section::World, false, left).max(spawning);
-        card.divider = Some((self.margin + half, left.y - self.s(4)));
-        left.y += self.s(8);
-        self.time_and_weather(left, right.x)
+        let y = self.options(Section::World, false, left).max(spawning);
+        card.divider = Some((self.margin + half, y - self.s(4)));
+        self.time_and_weather(Area { y, ..area }, right.x)
     }
 
     /// The list fills the card below its title.
     fn activity_section(&self, y: i32) -> i32 {
         let list = self.ui.controls.activity;
-        let (width, height) = (self.inner() - 2, self.s(150));
+        let (width, height) = (self.inner() - 2, self.s(124));
         self.put(list.0, self.margin + 1, y, width, height);
         if self.moves.is_some() {
             // SAFETY: Has no requirements.
@@ -667,7 +618,7 @@ impl<'a> Arrangement<'a> {
     }
 
     fn section(&self, y: i32, section: Section, cards: &mut Vec<Card>) -> i32 {
-        let head = self.s(48);
+        let head = self.s(30);
         let mut card = Card {
             rect: RECT {
                 left: self.margin,
@@ -681,45 +632,43 @@ impl<'a> Arrangement<'a> {
         };
         let title = self.ui.controls.heads[section as usize];
         self.put(title, self.margin + 1, y + 1, self.inner() - 2, head - 2);
-        let mut y = y + head;
         if self.ui.layout.is_open(section) {
-            y += self.s(14);
-            y = match section {
-                Section::Player => self.player_section(Area {
-                    x: self.margin + self.padding,
-                    y,
-                    width: self.inner() - 2 * self.padding,
-                }),
-                Section::World => self.world_section(y, &mut card),
-                Section::Activity => self.activity_section(card.rect.bottom + 1),
+            let area = Area {
+                x: self.margin + self.side,
+                y: y + head + self.s(PADDING),
+                width: self.inner() - 2 * self.side,
             };
-            y += self.s(8);
-            card.rect.bottom = y;
+            card.rect.bottom = match section {
+                Section::Player => self.player_section(area) + self.s(PADDING),
+                Section::World => self.world_section(area, &mut card) + self.s(PADDING),
+                Section::Activity => self.activity_section(y + head + 1) + self.s(4),
+            };
         } else {
             for &control in &self.ui.controls.groups.sections[section as usize] {
                 self.hide(control);
             }
         }
+        let bottom = card.rect.bottom;
         cards.push(card);
-        y + self.s(12)
+        bottom + self.s(CARD_GAP)
     }
 }
 
 impl Ui {
     fn arrange_panels(&self, window: RECT) {
-        let bar = self.s(46);
+        let bar = self.s(STATUS_BAR);
         self.bar.move_to(0, window.bottom - bar, window.right, bar);
         let height = (window.bottom - bar).max(0);
         self.content.move_to(0, 0, window.right, height);
         let controls = &self.controls.bar;
-        let width = window.right - self.s(240);
+        let width = window.right - self.s(224);
         controls
             .status
-            .move_to(self.s(18), self.s(14), width, self.s(20));
-        let reset = window.right - self.s(206);
+            .move_to(self.s(SIDE), self.s(9), width, self.s(TEXT));
+        let reset = window.right - self.s(200);
         controls
             .reset
-            .move_to(reset, self.s(8), self.s(190), self.s(30));
+            .move_to(reset, self.s(4), self.s(190), self.s(ROW));
     }
 
     /// Measures everything and sets the scroll bar. Returns the height of the table of the
@@ -730,7 +679,7 @@ impl Ui {
         for _ in 0..2 {
             let content = self.content.client_rect();
             let fixed = Arrangement::new(self, content.right, None).arrange(0);
-            table_height = (content.bottom - fixed).max(self.s(230));
+            table_height = (content.bottom - fixed).max(self.s(220));
             self.set_scroll_bar(fixed + table_height, content.bottom);
         }
         table_height
