@@ -1,18 +1,20 @@
 //! The controls of the window. They get their places from the layout.
 
 use std::collections::BTreeSet;
+use std::ops::Deref;
 use std::ptr::null;
 
 use trainer_common::wide::wide;
 use windows_sys::Win32::Foundation::HINSTANCE;
 use windows_sys::Win32::System::SystemServices::{SS_ENDELLIPSIS, SS_LEFT, SS_NOPREFIX, SS_RIGHT};
 use windows_sys::Win32::UI::Controls::{
-    EM_SETLIMITTEXT, LVS_EX_DOUBLEBUFFER, LVS_EX_FULLROWSELECT, LVS_EX_INFOTIP, LVS_EX_LABELTIP,
-    LVS_NOSORTHEADER, LVS_REPORT, LVS_SHOWSELALWAYS, LVS_SINGLESEL, WC_LISTVIEWW,
+    EM_SETLIMITTEXT, EM_SETMARGINS, LVS_EX_DOUBLEBUFFER, LVS_EX_FULLROWSELECT, LVS_EX_INFOTIP,
+    LVS_EX_LABELTIP, LVS_NOSORTHEADER, LVS_REPORT, LVS_SHOWSELALWAYS, LVS_SINGLESEL, WC_LISTVIEWW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    BS_AUTOCHECKBOX, BS_OWNERDRAW, CBS_DROPDOWNLIST, CreateWindowExW, ES_AUTOHSCROLL, ES_CENTER,
-    ES_NUMBER, WS_CHILD, WS_CLIPSIBLINGS, WS_EX_CLIENTEDGE, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    BS_AUTOCHECKBOX, BS_OWNERDRAW, CBS_DROPDOWNLIST, CreateWindowExW, EC_RIGHTMARGIN,
+    ES_AUTOHSCROLL, ES_CENTER, ES_NUMBER, SW_HIDE, SW_SHOWNA, WS_CHILD, WS_CLIPSIBLINGS,
+    WS_EX_CLIENTEDGE, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 use windows_sys::core::{PCWSTR, w};
 
@@ -33,7 +35,7 @@ use crate::win::{Combo, List, Window};
 pub mod id {
     pub const NONE: u16 = 0;
     pub const TABLE: u16 = 100;
-    pub const REFRESH: u16 = 101;
+    pub const ITEM_SEARCH: u16 = 101;
     pub const DIAGNOSTICS: u16 = 102;
     pub const RELOAD: u16 = 103;
     pub const LANGUAGE: u16 = 104;
@@ -52,6 +54,11 @@ pub mod id {
     pub const CATALOG_SEARCH: u16 = 116;
     pub const ADD: u16 = 117;
     pub const FIND: u16 = 118;
+    pub const REFRESH: u16 = 119;
+
+    pub const CLEAR_INVENTORY_SEARCH: u16 = 130;
+    pub const CLEAR_ITEM_SEARCH: u16 = 131;
+    pub const CLEAR_CATALOG_SEARCH: u16 = 132;
 
     pub const TELEPORT: u16 = 120;
     pub const BLUEPRINTS: u16 = 121;
@@ -80,14 +87,48 @@ pub struct TitleBar {
     pub reload: Window,
 }
 
+/// A search field with a cross that clears it.
+#[derive(Clone, Copy)]
+pub struct Search {
+    pub field: Window,
+    /// Lies on the end of the field and is only there while the field has a text
+    pub cross: Window,
+}
+
+impl Deref for Search {
+    type Target = Window;
+
+    fn deref(&self) -> &Window {
+        &self.field
+    }
+}
+
+impl Search {
+    pub fn has_text(self) -> bool {
+        !self.field.text().is_empty()
+    }
+
+    pub fn update_cross(self) {
+        self.cross
+            .show(if self.has_text() { SW_SHOWNA } else { SW_HIDE });
+    }
+
+    /// The tables follow, because the text changes.
+    pub fn clear(self) {
+        self.field.focus();
+        self.field.set_text("");
+    }
+}
+
 /// The three tables: inventories, items of the selected one and all items that can be added.
 pub struct InventoryControls {
     pub inventories_title: Window,
-    pub inventory_search: Window,
+    pub inventory_search: Search,
     pub inventories: Table,
     pub items_title: Window,
     /// Name of the selected inventory
     pub items_of: Window,
+    pub item_search: Search,
     pub items: Table,
     pub amount_label: Window,
     pub amount: Window,
@@ -96,12 +137,18 @@ pub struct InventoryControls {
     pub repair: Window,
     pub repair_all: Window,
     pub catalog_title: Window,
-    pub catalog_search: Window,
+    pub catalog_search: Search,
     pub catalog: Table,
     pub add_amount_label: Window,
     pub add_amount: Window,
     pub add: Window,
     pub find: Window,
+}
+
+impl InventoryControls {
+    pub fn searches(&self) -> [Search; 3] {
+        [self.inventory_search, self.item_search, self.catalog_search]
+    }
 }
 
 /// The section "Player and weapons" without its options.
@@ -286,6 +333,16 @@ impl Builder<'_> {
         self.control(w!("EDIT"), text, style, WS_EX_CLIENTEDGE, id)
     }
 
+    fn search(&mut self, id: u16, cross_id: u16) -> Search {
+        // The first one of two controls is on top.
+        let cross = self.control(w!("BUTTON"), "", BS_OWNERDRAW as u32, 0, cross_id);
+        subclass(cross, on_button);
+        let field = self.edit("", 0, id);
+        let margin = self.theme.scale(20) as isize;
+        field.send_number(EM_SETMARGINS, EC_RIGHTMARGIN as usize, margin << 16);
+        Search { field, cross }
+    }
+
     fn list(&mut self, style: u32, ex_style: u32, id: u16) -> List {
         let style = style | LVS_REPORT | LVS_SINGLESEL | WS_TABSTOP;
         let list = List(self.control(WC_LISTVIEWW, "", style, 0, id));
@@ -339,13 +396,14 @@ impl Builder<'_> {
         let theme = self.theme;
         InventoryControls {
             inventories_title: self.heading("Inventories and storage", &theme.section),
-            inventory_search: self.edit("", 0, id::INVENTORY_SEARCH),
+            inventory_search: self.search(id::INVENTORY_SEARCH, id::CLEAR_INVENTORY_SEARCH),
             inventories: self.table(Content::Inventories),
             items_title: self.heading("Items", &theme.section),
             items_of: {
                 let label = self.text("");
                 self.muted(label)
             },
+            item_search: self.search(id::ITEM_SEARCH, id::CLEAR_ITEM_SEARCH),
             items: self.table(Content::Items),
             amount_label: self.label("New amount:"),
             amount: self.edit("", ES_NUMBER, id::AMOUNT),
@@ -354,7 +412,7 @@ impl Builder<'_> {
             repair: self.button("Repair", id::REPAIR),
             repair_all: self.button("Repair all in this inventory", id::REPAIR_ALL),
             catalog_title: self.heading("Add items", &theme.section),
-            catalog_search: self.edit("", 0, id::CATALOG_SEARCH),
+            catalog_search: self.search(id::CATALOG_SEARCH, id::CLEAR_CATALOG_SEARCH),
             catalog: self.table(Content::Catalog),
             add_amount_label: self.label("Amount:"),
             add_amount: self.edit("1", ES_NUMBER, id::AMOUNT),

@@ -1,12 +1,12 @@
 //! Inventories, their items and all item types, as shown in the tables.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{LazyLock, MutexGuard};
 
 use super::durability::{durability_of, max_durability};
 use super::item_collections::{
-    LocalInventories, add_item, add_new, all_definitions, amount_of, collections, exists,
-    is_unique, remove_item, stack_amount, stacks,
+    LocalInventories, add_item, add_new, all_definitions, collections, exists, is_unique,
+    remove_item, stack_amount, stacks,
 };
 use super::item_names::ItemNames;
 use super::localization::Language;
@@ -385,14 +385,20 @@ pub fn delete(collection: Obj, stack: Obj) -> String {
     }
 }
 
-/// Finds all collections with an item type. Returns them with its amount and a message.
-pub fn find(collections: &[Obj], definition: Obj) -> (HashMap<Obj, i32>, String) {
+/// Finds all collections with items of these IDs. Returns them with the amount and a message that
+/// calls the items `name`.
+pub fn find(collections: &[Obj], ids: &HashSet<String>, name: &str) -> (HashMap<Obj, i32>, String) {
+    let is_wanted = |stack: &Obj| {
+        let item = stack.get("get_Item");
+        let definition = item.and_then(|item| item.get("get_ItemDefinition"));
+        definition.is_some_and(|definition| ids.contains(&definition.name()))
+    };
     let amount = |&collection: &Obj| {
-        let amount = amount_of(collection, definition)?;
+        let stacks = stacks(collection).into_iter().filter(is_wanted);
+        let amount: i32 = stacks.map(stack_amount).sum();
         (amount > 0).then_some((collection, amount))
     };
     let found: HashMap<Obj, i32> = collections.iter().filter_map(amount).collect();
-    let name = state().names.display_name(definition);
     let message = if found.is_empty() {
         format!("“{name}{}", t("” is not in any loaded inventory."))
     } else {
@@ -402,7 +408,7 @@ pub fn find(collections: &[Obj], definition: Obj) -> (HashMap<Obj, i32>, String)
             t("” found: "),
             t(" pieces in "),
             found.len(),
-            t(" inventories (left list filtered, “Refresh” clears the filter).")
+            t(" inventories.")
         )
     };
     (found, message)

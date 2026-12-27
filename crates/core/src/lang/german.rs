@@ -281,10 +281,7 @@ pub const TEXTS: &[(&str, &str)] = &[
     ),
     ("” found: ", "“ gefunden: "),
     (" pieces in ", " Stück in "),
-    (
-        " inventories (left list filtered, “Refresh” clears the filter).",
-        " Inventaren (linke Liste gefiltert, „Aktualisieren“ hebt den Filter auf).",
-    ),
+    (" inventories.", " Inventaren."),
     (
         "Could not write the diagnostics file.",
         "Die Diagnose-Datei konnte nicht geschrieben werden.",
@@ -336,8 +333,8 @@ pub const TEXTS: &[(&str, &str)] = &[
     ),
     ("Please select an item.", "Bitte ein Item auswählen."),
     (
-        "Please select an item on the right.",
-        "Bitte rechts ein Item auswählen.",
+        "Please select an item on the right or enter a name in the search there.",
+        "Bitte rechts ein Item auswählen oder dort einen Namen in die Suche eingeben.",
     ),
     (
         "Please select an inventory on the left and an item on the right.",

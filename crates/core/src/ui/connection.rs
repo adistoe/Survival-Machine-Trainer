@@ -89,7 +89,7 @@ impl Ui {
         self.data.collections.set(Vec::new());
         self.data.stacks.set(Vec::new());
         self.data.definitions.set(Vec::new());
-        self.data.found.set(None);
+        self.clear_item_search();
         self.fill_collections(None, false);
         self.fill_items(None, false);
         self.fill_catalog(None, false);

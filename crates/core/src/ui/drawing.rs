@@ -103,6 +103,10 @@ impl Ui {
         canvas.set_transparent();
         let text = button.text();
         match item.CtlID as u16 {
+            id::CLEAR_INVENTORY_SEARCH | id::CLEAR_ITEM_SEARCH | id::CLEAR_CATALOG_SEARCH => {
+                self.draw_cross(canvas, item.rcItem, is_hot);
+                return;
+            }
             id::SECTION_PLAYER => {
                 self.draw_section_head(canvas, item.rcItem, &text, Section::Player, look);
             }
@@ -175,6 +179,17 @@ impl Ui {
         let _font = canvas.select(&self.theme.font);
         canvas.set_text_color(theme::MUTED);
         canvas.text_in(area, &self.section_summary(section), format | DT_RIGHT);
+    }
+
+    fn draw_cross(&self, canvas: Canvas, rect: RECT, is_hot: bool) {
+        let x = i32::midpoint(rect.left, rect.right);
+        let y = i32::midpoint(rect.top, rect.bottom);
+        let size = self.s(4);
+        let line = Object::pen(if is_hot { theme::TEXT } else { theme::MUTED });
+        let _pen = canvas.select(&line);
+        // The end of a line is not drawn.
+        canvas.line((x - size, y - size), (x + size + 1, y + size + 1));
+        canvas.line((x - size, y + size), (x + size + 1, y - size - 1));
     }
 
     /// Points down when open and right when folded.

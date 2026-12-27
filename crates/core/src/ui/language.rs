@@ -50,7 +50,9 @@ impl Ui {
             control.set_text(t(text));
         }
         let inventories = &self.controls.inventories;
-        inventories.inventory_search.set_hint(t("Search …"));
+        for search in [inventories.inventory_search, inventories.item_search] {
+            search.set_hint(t("Search …"));
+        }
         inventories
             .catalog_search
             .set_hint(t("Search name or ID …"));

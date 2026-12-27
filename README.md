@@ -16,6 +16,7 @@ This is a fan project without any connection to the developer or publisher of th
 | Delete | Removes an item from the inventory |
 | Add | Adds any item of the game, searchable by name or ID |
 | Find | Shows which inventories contain an item |
+| Search fields | Filter the inventories by name, the items together with the inventories that contain them, and all item types, the cross or Esc clears them |
 
 | Repair | |
 | --- | --- |
@@ -96,7 +97,7 @@ Your antivirus program may report the trainer, even if nothing is wrong with it 
 
 **Add items:** Select an inventory on the left, search for an item on the right, enter an amount and click "Add".
 
-**Find items:** Select an item on the right and click "Find". The table on the left then shows only the inventories that contain it. "Refresh" clears the filter.
+**Find items:** Select an item on the right, or just enter a name in the search there, and click "Find". This fills in the search above the items. While there is a text in it, you see only matching items and only the inventories that contain one. You can also type there yourself. The cross clears the search and brings everything back.
 
 **Equipped items** (marked with "E" in the game) are in "Equippable Slots" and "GearCollection". Do not change their amounts there. Add items to "Default" and equip them in the game. Repairing them is fine.
 

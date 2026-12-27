@@ -16,6 +16,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::Ui;
+use super::controls::Search;
 use super::options::{Kind, OptionInfo};
 use super::state::State;
 use crate::game::options::Id;
@@ -158,6 +159,22 @@ impl<'a> Arrangement<'a> {
         self.defer(window, (x, y, width, height), SWP_SHOWWINDOW);
     }
 
+    fn put_search(&self, search: Search, x: i32, y: i32, width: i32, height: i32) {
+        self.put(search.field, x, y, width, height);
+        let flags = if search.has_text() {
+            SWP_SHOWWINDOW
+        } else {
+            SWP_HIDEWINDOW
+        };
+        let place = (
+            x + width - self.s(21),
+            y + self.s(3),
+            self.s(18),
+            height - self.s(6),
+        );
+        self.defer(search.cross, place, flags);
+    }
+
     /// The height of a drop-down list includes its open list.
     fn put_combo(&self, combo: Combo, x: i32, y: i32, width: i32) {
         self.put(combo.0, x, y, width, self.s(200));
@@ -263,7 +280,7 @@ impl<'a> Arrangement<'a> {
         let (top, height) = (y + self.s(14), self.s(24));
         self.put(controls.inventories_title, title, top, self.s(186), height);
         let search = self.s(210);
-        self.put(
+        self.put_search(
             controls.inventory_search,
             x + search,
             y + self.s(13),
@@ -296,8 +313,15 @@ impl<'a> Arrangement<'a> {
             controls.items_of,
             left + self.s(64),
             y + self.s(18),
-            inner - self.s(64),
+            inner - self.s(222),
             self.s(18),
+        );
+        self.put_search(
+            controls.item_search,
+            left + inner - self.s(150),
+            y + self.s(13),
+            self.s(150),
+            self.s(24),
         );
         self.put(
             controls.items.list.0,
@@ -352,7 +376,7 @@ impl<'a> Arrangement<'a> {
             self.s(130),
             self.s(24),
         );
-        self.put(
+        self.put_search(
             controls.catalog_search,
             x + search,
             y + self.s(13),

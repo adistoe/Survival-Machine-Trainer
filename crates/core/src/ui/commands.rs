@@ -67,11 +67,20 @@ impl Ui {
 
     fn on_inventory_command(&self, id: u16, code: u32) {
         match id {
+            id::CLEAR_INVENTORY_SEARCH => self.controls.inventories.inventory_search.clear(),
+            id::CLEAR_ITEM_SEARCH => self.controls.inventories.item_search.clear(),
+            id::CLEAR_CATALOG_SEARCH => self.controls.inventories.catalog_search.clear(),
+            id::ITEM_SEARCH if code == EN_CHANGE => {
+                self.controls.inventories.item_search.update_cross();
+                self.on_item_search();
+            }
             id::INVENTORY_SEARCH if code == EN_CHANGE => {
+                self.controls.inventories.inventory_search.update_cross();
                 self.fill_collections(None, true);
                 self.reload_stacks(false);
             }
             id::CATALOG_SEARCH if code == EN_CHANGE => {
+                self.controls.inventories.catalog_search.update_cross();
                 self.fill_catalog(self.selected_id().as_deref(), true);
             }
             id::SET_AMOUNT => self.set_amount(),
@@ -165,7 +174,7 @@ impl Ui {
     /// Esc in a search field. The table follows, because its text changes.
     fn on_escape(&self) {
         let inventories = &self.controls.inventories;
-        for search in [inventories.catalog_search, inventories.inventory_search] {
+        for search in inventories.searches() {
             if search.has_focus() {
                 search.set_text("");
             }

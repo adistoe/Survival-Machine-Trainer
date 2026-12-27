@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use super::table::Table;
+use super::window::timer;
 use super::{Ui, state::State};
 use crate::app::{run_on_main, run_on_main_within};
 use crate::game::inventories::{self, Collection, Definition, Inventories, Stack};
@@ -18,7 +19,7 @@ pub struct Data {
     /// The items of the selected collection
     pub stacks: State<Vec<Stack>>,
     pub definitions: State<Vec<Definition>>,
-    /// Collections with the item of the last search, only these are shown then
+    /// Collections with items that match the search, only these are shown then
     pub found: State<Option<HashMap<Obj, i32>>>,
 }
 
@@ -41,13 +42,26 @@ impl Data {
         })
     }
 
-    fn definitions_with(&self, search: &str) -> Vec<usize> {
-        self.definitions.with(|all| {
-            positions(all, |entry| {
-                contains(&format!("{}  ({})", entry.name, entry.id), search)
+    fn stacks_with(&self, search: &str) -> Vec<usize> {
+        self.stacks.with(|all| {
+            positions(all, |stack| {
+                contains(&search_text(&stack.name, &stack.id), search)
             })
         })
     }
+
+    pub fn definitions_with(&self, search: &str) -> Vec<usize> {
+        self.definitions.with(|all| {
+            positions(all, |entry| {
+                contains(&search_text(&entry.name, &entry.id), search)
+            })
+        })
+    }
+}
+
+/// What a search for an item looks at. As a search it finds only this item.
+pub fn search_text(name: &str, id: &str) -> String {
+    format!("{name} ({id})").trim_start().to_owned()
 }
 
 fn positions<T>(all: &[T], is_shown: impl Fn(&T) -> bool) -> Vec<usize> {
@@ -80,10 +94,9 @@ impl Ui {
         self.data.stacks.with(|all| all.get(entry).cloned())
     }
 
-    pub fn selected_definition(&self) -> Option<Obj> {
+    pub fn selected_definition(&self) -> Option<Definition> {
         let entry = self.controls.inventories.catalog.selected()?;
-        let all = self.data.definitions.get();
-        all.get(entry).map(|definition| definition.object)
+        self.data.definitions.with(|all| all.get(entry).cloned())
     }
 
     /// Shows the name of the selected inventory above its items.
@@ -96,6 +109,77 @@ impl Ui {
             None => t("Select an inventory on the left.").to_owned(),
         };
         controls.items_of.set_text(&text);
+    }
+
+    /// Filters the items at once and the inventories when the player stops typing.
+    pub fn on_item_search(&self) {
+        const PAUSE: u32 = 250;
+        let selected = self.selected_stack().map(|stack| stack.object);
+        self.fill_items(selected, true);
+        self.show_amount();
+        if self.item_search_text().is_empty() {
+            self.search_inventories();
+        } else {
+            self.main.start_timer(timer::SEARCH, PAUSE);
+        }
+    }
+
+    fn item_search_text(&self) -> String {
+        let text = self.controls.inventories.item_search.text();
+        text.trim().to_owned()
+    }
+
+    pub fn clear_item_search(&self) {
+        let search = self.controls.inventories.item_search;
+        if search.has_text() {
+            search.set_text("");
+        }
+    }
+
+    /// The inventories with items that match the text, and a message. `None` if the game does not
+    /// respond.
+    fn find(&self, text: &str) -> Option<(HashMap<Obj, i32>, String)> {
+        const TIMEOUT: Duration = Duration::from_secs(5);
+        let definitions = self.data.definitions.get();
+        let matches = self.data.definitions_with(text).into_iter();
+        let ids = matches.map(|index| definitions[index].id.clone()).collect();
+        let collections = self.data.collections.get();
+        let collections: Vec<_> = collections.iter().map(|entry| entry.object).collect();
+        run_on_main_within(TIMEOUT, || inventories::find(&collections, &ids, text))
+    }
+
+    /// Shows only inventories with items that match the search, or all without a search.
+    pub fn search_inventories(&self) {
+        self.main.stop_timer(timer::SEARCH);
+        let text = self.item_search_text();
+        if text.is_empty() || !self.is_ready() {
+            if self.data.found.with(Option::is_some) {
+                self.show_found(None);
+                self.status("");
+            }
+            return;
+        }
+        match self.find(&text) {
+            Some((found, message)) => {
+                self.show_found(Some(found));
+                self.status(&message);
+            }
+            None => self.status(t(super::NOT_RESPONDING)),
+        }
+    }
+
+    fn show_found(&self, found: Option<HashMap<Obj, i32>>) {
+        let selected = self.selected_collection();
+        self.data.found.set(found);
+        self.refill_collections(selected);
+    }
+
+    /// Fills the table again. The items go if their inventory is no longer shown.
+    fn refill_collections(&self, selected: Option<Obj>) {
+        self.fill_collections(selected, false);
+        if selected.is_some() && self.selected_collection().is_none() {
+            self.reload_stacks(false);
+        }
     }
 
     pub fn fill_collections(&self, selected: Option<Obj>, to_top: bool) {
@@ -112,12 +196,13 @@ impl Ui {
     }
 
     pub fn fill_items(&self, selected: Option<Obj>, to_top: bool) {
-        let (count, entry) = self.data.stacks.with(|all| {
-            let entry = all.iter().position(|stack| Some(stack.object) == selected);
-            (all.len(), entry)
-        });
-        let items = &self.controls.inventories.items;
-        items.show(&self.data, (0..count).collect(), entry, to_top);
+        let controls = &self.controls.inventories;
+        let view = self.data.stacks_with(&self.item_search_text());
+        let entry = self
+            .data
+            .stacks
+            .with(|all| all.iter().position(|stack| Some(stack.object) == selected));
+        controls.items.show(&self.data, view, entry, to_top);
     }
 
     /// Fills the table with all item types. Keeps the selected one.
@@ -211,7 +296,7 @@ impl Ui {
     ) {
         let collection = self.selected_collection();
         let id = self.selected_id();
-        self.data.found.set(None);
+        self.clear_item_search();
         let answer = run_on_main_within(timeout, load);
         let message = self.use_inventories(answer, silence);
         self.update_language();
@@ -252,13 +337,23 @@ impl Ui {
         self.use_inventories(answer, "");
         self.update_language();
         if !Rc::ptr_eq(&definitions, &self.data.definitions.get()) {
+            // The names may be in another language now.
+            self.clear_item_search();
             self.fill_catalog(id.as_deref(), false);
         }
-        if *before != *self.data.collections.get() {
-            self.fill_collections(selected, false);
-            if selected.is_some() && self.selected_collection().is_none() {
-                self.reload_stacks(false);
-            }
+        let mut is_changed = *before != *self.data.collections.get();
+        // Items may have been moved in the meantime.
+        if self.data.found.with(Option::is_some)
+            && let Some((found, _)) = self.find(&self.item_search_text())
+        {
+            is_changed |= self
+                .data
+                .found
+                .with(|before| before.as_ref() != Some(&found));
+            self.data.found.set(Some(found));
+        }
+        if is_changed {
+            self.refill_collections(selected);
         }
     }
 
@@ -319,6 +414,29 @@ mod tests {
         assert_eq!(data.definitions_with("_banner"), [1]);
         assert!(data.definitions_with("nothing").is_empty());
         assert!(contains("Größe", "GRÖ"));
+    }
+
+    #[test]
+    fn search_for_one_item() {
+        let data = data();
+        let stack = |number, name: &str, id: &str| Stack {
+            object: object(number),
+            name: name.to_owned(),
+            id: id.to_owned(),
+            amount: 1,
+            durability: None,
+            max_durability: None,
+        };
+        data.stacks.set(vec![
+            stack(31, "Apple Pie", "Apple_Pie"),
+            stack(32, "Apple", "_Material_Apple"),
+            stack(33, "", "_Banner"),
+        ]);
+        assert_eq!(data.stacks_with("apple"), [0, 1]);
+        let text = search_text("Apple", "_Material_Apple");
+        assert_eq!(data.stacks_with(&text), [1]);
+        assert_eq!(data.definitions_with(&text), [0]);
+        assert_eq!(data.stacks_with(&search_text("", "_Banner")), [2]);
     }
 
     #[test]

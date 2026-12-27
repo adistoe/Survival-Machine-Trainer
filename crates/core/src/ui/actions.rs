@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use windows_sys::Win32::UI::WindowsAndMessaging::{IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_YESNO};
 
+use super::inventories::search_text;
 use super::options::number_text;
 use super::{NOT_RESPONDING, Ui};
 use crate::app::{run_on_main, run_on_main_within};
@@ -133,28 +134,26 @@ impl Ui {
             self.status(t("Please enter an amount between 1 and 1,000,000."));
             return;
         };
-        self.change_items(None, || inventories::add(collection, definition, amount));
+        self.change_items(None, || {
+            inventories::add(collection, definition.object, amount)
+        });
     }
 
-    /// Shows only inventories with the selected item type.
+    /// Fills in the search for items with the selected item type, or with the text of the search on
+    /// the right.
     pub fn find_item(&self) {
-        let Some(definition) = self.selected_definition() else {
-            self.status(t("Please select an item on the right."));
+        let controls = &self.controls.inventories;
+        let text = match self.selected_definition() {
+            Some(definition) => search_text(&definition.name, &definition.id),
+            None => controls.catalog_search.text().trim().to_owned(),
+        };
+        if text.is_empty() {
+            self.status(t(
+                "Please select an item on the right or enter a name in the search there.",
+            ));
             return;
-        };
-        let collections = self.data.collections.get();
-        let collections: Vec<_> = collections.iter().map(|entry| entry.object).collect();
-        let timeout = Duration::from_secs(60);
-        let answer = run_on_main_within(timeout, || inventories::find(&collections, definition));
-        let (found, message) = match answer {
-            Some((found, message)) => (Some(found).filter(|found| !found.is_empty()), message),
-            None => (None, t(NOT_RESPONDING).to_owned()),
-        };
-        self.controls.inventories.inventory_search.set_text("");
-        self.data.found.set(found);
-        self.fill_collections(None, true);
-        self.reload_stacks(false);
-        self.status(&message);
+        }
+        controls.item_search.set_text(&text);
     }
 
     pub fn unlock_blueprints(&self) {

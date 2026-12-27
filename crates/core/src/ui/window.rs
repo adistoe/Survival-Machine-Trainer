@@ -68,11 +68,13 @@ const PANEL_CLASS: PCWSTR = w!("SMTrainerPanel");
 const MIN_WIDTH: i32 = 840;
 const MIN_HEIGHT: i32 = 480;
 
-mod timer {
+pub mod timer {
     pub const AUTO: usize = 1;
     pub const START: usize = 2;
     pub const OPTIONS: usize = 3;
-    pub const ALL: [usize; 3] = [AUTO, START, OPTIONS];
+    /// The search for items waits until the player stops typing.
+    pub const SEARCH: usize = 4;
+    pub const ALL: [usize; 4] = [AUTO, START, OPTIONS, SEARCH];
 }
 
 /// The main window, for other threads
@@ -437,6 +439,10 @@ impl Ui {
                 self.main.stop_timer(timer::START);
                 let _busy = self.busy();
                 self.look_for_save();
+            }
+            timer::SEARCH => {
+                let _busy = self.busy();
+                self.search_inventories();
             }
             timer::AUTO => {
                 self.follow_save();
