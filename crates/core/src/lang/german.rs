@@ -130,8 +130,8 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Bitte eine Anzahl Zombies zwischen 1 und 100 eingeben.",
     ),
     (
-        "Please tick at least one type of zombie.",
-        "Bitte mindestens einen Zombie-Typ ankreuzen.",
+        "Please switch on at least one type of zombie.",
+        "Bitte mindestens einen Zombie-Typ einschalten.",
     ),
     (
         "No zombies can be spawned here.",

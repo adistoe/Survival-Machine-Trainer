@@ -5,7 +5,7 @@ use windows_sys::Win32::Graphics::Gdi::{BeginPaint, EndPaint, HDC, PAINTSTRUCT, 
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, GetScrollInfo, SB_BOTTOM, SB_LINEDOWN, SB_LINEUP, SB_PAGEDOWN, SB_PAGEUP,
     SB_THUMBPOSITION, SB_THUMBTRACK, SB_TOP, SB_VERT, SCROLLINFO, SIF_ALL, WHEEL_DELTA, WM_COMMAND,
-    WM_CTLCOLORBTN, WM_CTLCOLORSTATIC, WM_DRAWITEM, WM_ERASEBKGND, WM_MOUSEWHEEL, WM_NOTIFY,
+    WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DRAWITEM, WM_ERASEBKGND, WM_MOUSEWHEEL, WM_NOTIFY,
     WM_PAINT, WM_PRINTCLIENT, WM_VSCROLL,
 };
 
@@ -40,7 +40,7 @@ impl Ui {
                 // SAFETY: Passes the message on as it is.
                 Some(unsafe { self.main.send(id, wparam, lparam) })
             }
-            WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
+            WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT => {
                 Some(self.color_control(Canvas(wparam as HDC), Window(lparam as HWND)))
             }
             WM_ERASEBKGND => Some(1),
@@ -53,9 +53,7 @@ impl Ui {
                 // SAFETY: Begin and end belong together.
                 let canvas = Canvas(unsafe { BeginPaint(panel.0, &mut paint) });
                 let rect = panel.client_rect();
-                canvas.buffered(rect.right, rect.bottom, |canvas| {
-                    self.paint_panel(panel, canvas)
-                });
+                canvas.buffered(rect, |canvas| self.paint_panel(panel, canvas));
                 // SAFETY: See above.
                 unsafe { EndPaint(panel.0, &paint) };
                 Some(0)
@@ -74,21 +72,10 @@ impl Ui {
         }
     }
 
+    /// The colors of an input field.
     fn color_control(&self, canvas: Canvas, control: Window) -> LRESULT {
-        let groups = &self.controls.groups;
-        if control == self.controls.notice {
-            canvas.set_text_color(theme::TEXT);
-            // SAFETY: The canvas belongs to the message.
-            unsafe { SetBkColor(canvas.0, theme::NOTICE) };
-            return self.theme.notice.as_brush() as LRESULT;
-        }
-        let is_muted = groups.muted.contains(&control);
-        canvas.set_text_color(if is_muted { theme::MUTED } else { theme::TEXT });
-        let (color, brush) = if groups.on_background.contains(&control) {
-            (theme::BACKGROUND, &self.theme.background)
-        } else {
-            (theme::CARD, &self.theme.card)
-        };
+        let (color, brush) = self.ground(control);
+        canvas.set_text_color(theme::TEXT);
         // SAFETY: The canvas belongs to the message.
         unsafe { SetBkColor(canvas.0, color) };
         brush.as_brush() as LRESULT

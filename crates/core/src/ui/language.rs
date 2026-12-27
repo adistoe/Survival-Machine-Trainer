@@ -67,7 +67,8 @@ impl Ui {
         self.controls.title.language.fill(names.map(t), selected);
         self.fill_weather();
         self.show_items_of();
-        self.content.redraw_all(0);
+        // The width of some controls depends on their text.
+        self.arrange();
     }
 
     /// The player has chosen a language.

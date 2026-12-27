@@ -203,7 +203,7 @@ impl Ui {
             .collect();
         if types.is_empty() {
             self.stop_spawning();
-            self.status(t("Please tick at least one type of zombie."));
+            self.status(t("Please switch on at least one type of zombie."));
             return;
         }
         let count = left.min(AT_ONCE);

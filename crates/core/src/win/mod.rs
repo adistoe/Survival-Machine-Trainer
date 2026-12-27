@@ -4,6 +4,7 @@ pub mod combo;
 pub mod common_controls;
 pub mod gdi;
 pub mod list;
+pub mod shapes;
 pub mod text;
 pub mod window;
 

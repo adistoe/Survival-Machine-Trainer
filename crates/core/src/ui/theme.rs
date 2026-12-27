@@ -1,4 +1,4 @@
-//! Colors, fonts and sizes, like Windows 11.
+//! Colors, fonts and sizes, like the display of the game.
 
 use windows_sys::Win32::Foundation::COLORREF;
 use windows_sys::Win32::Graphics::Gdi::{FW_SEMIBOLD, GetDeviceCaps, LOGPIXELSY};
@@ -8,30 +8,50 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::win::gdi::{Object, WindowCanvas, rgb};
 
-pub const BACKGROUND: COLORREF = rgb(243, 244, 246);
-pub const CARD: COLORREF = rgb(255, 255, 255);
-pub const NOTICE: COLORREF = rgb(255, 244, 206);
-pub const LINE: COLORREF = rgb(223, 226, 231);
-pub const BORDER: COLORREF = rgb(200, 205, 212);
-pub const BORDER_HOT: COLORREF = rgb(140, 170, 205);
-pub const TEXT: COLORREF = rgb(31, 35, 40);
-pub const TEXT_OFF: COLORREF = rgb(160, 166, 174);
-pub const MUTED: COLORREF = rgb(98, 106, 116);
-pub const ACCENT: COLORREF = rgb(0, 103, 192);
-pub const ACCENT_DOWN: COLORREF = rgb(0, 78, 148);
-pub const ACCENT_HOT: COLORREF = rgb(26, 124, 212);
-pub const HOT: COLORREF = rgb(236, 243, 251);
-pub const DOWN: COLORREF = rgb(217, 230, 244);
-pub const ROW: COLORREF = rgb(248, 249, 251);
+const FONT: &str = "Trebuchet MS";
+
+pub const BACKGROUND: COLORREF = rgb(18, 38, 43);
+pub const CARD: COLORREF = rgb(26, 53, 59);
+/// Every second row of a table
+pub const ROW: COLORREF = rgb(30, 60, 67);
+pub const ROW_HOT: COLORREF = rgb(38, 78, 86);
+/// The title row of a card
+pub const HEAD: COLORREF = rgb(31, 74, 80);
+pub const HEAD_HOT: COLORREF = rgb(39, 91, 98);
+pub const HEAD_DOWN: COLORREF = rgb(26, 63, 69);
+/// Input fields
+pub const FIELD: COLORREF = rgb(13, 28, 32);
+pub const NOTICE: COLORREF = rgb(92, 58, 18);
+pub const LINE: COLORREF = rgb(44, 82, 89);
+pub const BORDER: COLORREF = rgb(66, 113, 122);
+pub const BORDER_HOT: COLORREF = rgb(124, 195, 184);
+pub const TEXT: COLORREF = rgb(243, 235, 221);
+pub const TEXT_OFF: COLORREF = rgb(112, 142, 145);
+pub const MUTED: COLORREF = rgb(157, 184, 184);
+pub const ACCENT: COLORREF = rgb(243, 154, 43);
+pub const ACCENT_DOWN: COLORREF = rgb(214, 127, 30);
+pub const ACCENT_HOT: COLORREF = rgb(255, 178, 79);
+/// Texts on the accent color or on a badge
+pub const DARK_TEXT: COLORREF = rgb(38, 20, 4);
+pub const BUTTON: COLORREF = rgb(47, 111, 123);
+pub const BUTTON_DOWN: COLORREF = rgb(38, 90, 100);
+pub const BUTTON_HOT: COLORREF = rgb(58, 132, 146);
+pub const BUTTON_OFF: COLORREF = rgb(33, 64, 71);
+/// Numbers and durability
+pub const BADGE: COLORREF = rgb(124, 195, 184);
 
 pub struct Theme {
     dpi: i32,
     pub font: Object,
     pub bold: Object,
+    /// Sets the height of the rows in the tables, but is not shown: `font` is higher than needed
+    pub rows: Object,
     pub section: Object,
     pub title: Object,
     pub background: Object,
     pub card: Object,
+    pub head: Object,
+    pub field: Object,
     pub notice: Object,
 }
 
@@ -52,7 +72,12 @@ impl Theme {
                 0,
             );
         }
-        let normal = metrics.lfMessageFont;
+        let mut normal = metrics.lfMessageFont;
+        let rows = Object::font(&normal);
+        normal.lfFaceName = [0; 32];
+        for (to, from) in normal.lfFaceName.iter_mut().zip(FONT.encode_utf16()) {
+            *to = from;
+        }
         let mut font = normal;
         font.lfWeight = FW_SEMIBOLD as i32;
         let bold = Object::font(&font);
@@ -63,10 +88,13 @@ impl Theme {
             dpi,
             font: Object::font(&normal),
             bold,
+            rows,
             section,
             title: Object::font(&font),
             background: Object::brush(BACKGROUND),
             card: Object::brush(CARD),
+            head: Object::brush(HEAD),
+            field: Object::brush(FIELD),
             notice: Object::brush(NOTICE),
         }
     }

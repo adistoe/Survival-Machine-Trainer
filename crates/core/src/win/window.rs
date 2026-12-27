@@ -3,10 +3,15 @@
 use std::ptr::{null, null_mut};
 
 use trainer_common::wide::{from_wide, wide};
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::Graphics::Dwm::{
+    DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
+};
 use windows_sys::Win32::Graphics::Gdi::{HFONT, InvalidateRect, RDW_ALLCHILDREN, RDW_ERASE};
 use windows_sys::Win32::Graphics::Gdi::{RDW_INVALIDATE, REDRAW_WINDOW_FLAGS, RedrawWindow};
-use windows_sys::Win32::UI::Controls::{BST_CHECKED, BST_UNCHECKED, EM_SETCUEBANNER};
+use windows_sys::Win32::UI::Controls::{
+    BST_CHECKED, BST_UNCHECKED, EM_GETCUEBANNER, EM_SETCUEBANNER,
+};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     EnableWindow, GetFocus, IsWindowEnabled, SetFocus,
 };
@@ -15,7 +20,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetWindowTextW, IDYES, IsIconic, IsWindowVisible, IsZoomed, KillTimer, MB_ICONQUESTION,
     MB_YESNO, MESSAGEBOX_RESULT, MESSAGEBOX_STYLE, MessageBoxW, MoveWindow, PostMessageW,
     SHOW_WINDOW_CMD, SendMessageW, SetForegroundWindow, SetTimer, SetWindowTextW, ShowWindow,
-    WM_SETFONT, WM_SETREDRAW,
+    UISF_HIDEFOCUS, WM_GETFONT, WM_QUERYUISTATE, WM_SETFONT, WM_SETREDRAW,
 };
 
 /// A handle of a window or control. The functions do nothing if the window is gone.
@@ -67,8 +72,41 @@ impl Window {
         unsafe { self.send(EM_SETCUEBANNER, 1, text.as_ptr() as LPARAM) };
     }
 
+    pub fn hint(self) -> String {
+        let mut text = [0u16; 64];
+        // SAFETY: The size matches the buffer.
+        unsafe {
+            self.send(
+                EM_GETCUEBANNER,
+                text.as_mut_ptr() as WPARAM,
+                text.len() as LPARAM,
+            )
+        };
+        from_wide(&text)
+    }
+
+    /// Colors the title bar. Windows 10 only makes it dark.
+    pub fn set_title_colors(self, background: COLORREF, text: COLORREF) {
+        let attributes = [
+            (DWMWA_USE_IMMERSIVE_DARK_MODE, 1),
+            (DWMWA_CAPTION_COLOR, background),
+            (DWMWA_TEXT_COLOR, text),
+        ];
+        for (attribute, value) in attributes {
+            // SAFETY: All three have four bytes. Unknown ones are refused.
+            unsafe {
+                let value = (&raw const value).cast();
+                DwmSetWindowAttribute(self.0, attribute as u32, value, size_of::<u32>() as u32);
+            }
+        }
+    }
+
     pub fn set_font(self, font: HFONT) {
         self.send_number(WM_SETFONT, font as WPARAM, 1);
+    }
+
+    pub fn font(self) -> HFONT {
+        self.send_number(WM_GETFONT, 0, 0) as HFONT
     }
 
     /// Stops or continues drawing during larger changes.
@@ -151,6 +189,12 @@ impl Window {
         let flags = flags | RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN;
         // SAFETY: No region means the whole window.
         unsafe { RedrawWindow(self.0, null(), null_mut(), flags) };
+    }
+
+    /// Whether the focus should be visible, because the keyboard is used.
+    pub fn shows_focus(self) -> bool {
+        let state = self.send_number(WM_QUERYUISTATE, 0, 0) as u32;
+        self.has_focus() && state & UISF_HIDEFOCUS == 0
     }
 
     pub fn has_focus(self) -> bool {

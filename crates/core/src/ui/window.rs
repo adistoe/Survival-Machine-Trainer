@@ -26,9 +26,8 @@ use windows_sys::Win32::System::Threading::{
     EVENT_MODIFY_STATE, OpenEventW, SetEvent, WaitForSingleObject,
 };
 use windows_sys::Win32::UI::Controls::{
-    CDDS_ITEMPREPAINT, CDDS_PREPAINT, CDRF_DODEFAULT, CDRF_NOTIFYITEMDRAW, DRAWITEMSTRUCT,
-    LVIF_STATE, LVIS_SELECTED, LVN_COLUMNCLICK, LVN_ITEMCHANGED, NM_CUSTOMDRAW, NMHDR, NMLISTVIEW,
-    NMLVCUSTOMDRAW,
+    CDRF_SKIPDEFAULT, DRAWITEMSTRUCT, LVIF_STATE, LVIS_SELECTED, LVN_COLUMNCLICK, LVN_ITEMCHANGED,
+    NM_CUSTOMDRAW, NMCUSTOMDRAW, NMHDR, NMLISTVIEW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow, GetMessageW, HWND_TOP,
@@ -54,8 +53,9 @@ use crate::app::{
 use crate::game::options;
 use crate::log;
 use crate::settings::Settings;
-use crate::win::Window;
-use crate::win::common_controls::{self, ModernLook};
+use crate::win::common_controls::{self, ModernLook, use_dark_theme};
+use crate::win::shapes::Shapes;
+use crate::win::{List, Window};
 
 /// Closes the window, because the mod is unloaded.
 const WM_TRAINER_STOP: u32 = WM_APP + 0x3B0;
@@ -181,6 +181,7 @@ fn run(
     ready: impl FnOnce(),
 ) {
     let _look = ModernLook::activate(instance);
+    let _shapes = Shapes::start();
     if common_controls::load().is_none() {
         log!("The common controls are not available");
         return;
@@ -319,7 +320,9 @@ impl Ui {
                 null(),
             )
         });
+        main.set_title_colors(theme::BACKGROUND, theme::TEXT);
         let content = create_panel(main, WS_VSCROLL, instance);
+        use_dark_theme(content);
         let bar = create_panel(main, 0, instance);
         Self {
             main,
@@ -479,15 +482,25 @@ impl Ui {
     unsafe fn on_notify(&self, lparam: LPARAM) -> Option<LRESULT> {
         // SAFETY: Every notification starts with this structure.
         let header = unsafe { &*(lparam as *const NMHDR) };
-        if header.hwndFrom == self.controls.activity.0.0 {
-            // SAFETY: This notification has this structure.
-            return (header.code == NM_CUSTOMDRAW)
-                .then(|| color_row(unsafe { &mut *(lparam as *mut NMLVCUSTOMDRAW) }));
-        }
+        let control = Window(header.hwndFrom);
         let table = self
             .tables()
             .into_iter()
-            .find(|table| table.list.0.0 == header.hwndFrom)?;
+            .find(|table| table.list.0 == control);
+        if header.code == NM_CUSTOMDRAW {
+            // SAFETY: This notification starts with this structure.
+            let draw = unsafe { &*(lparam as *const NMCUSTOMDRAW) };
+            let is_list = table.is_some() || control == self.controls.activity.0;
+            return if is_list {
+                Some(self.draw_rows(List(control), table, draw))
+            } else if self.controls.groups.switches.contains(&control) {
+                // It has drawn itself.
+                Some(CDRF_SKIPDEFAULT as LRESULT)
+            } else {
+                None
+            };
+        }
+        let table = table?;
         match header.code {
             LVN_COLUMNCLICK => {
                 // SAFETY: This notification has this structure.
@@ -501,8 +514,6 @@ impl Ui {
                 self.on_selection(table, unsafe { &*(lparam as *const NMLISTVIEW) });
                 Some(0)
             }
-            // SAFETY: See above.
-            NM_CUSTOMDRAW => Some(color_row(unsafe { &mut *(lparam as *mut NMLVCUSTOMDRAW) })),
             _ => None,
         }
     }
@@ -569,7 +580,7 @@ impl Ui {
             WM_GETMINMAXINFO => self.limit_size(unsafe { &mut *(lparam as *mut MINMAXINFO) }),
             WM_DRAWITEM => {
                 // SAFETY: Windows sends this structure with the message.
-                self.draw_button(unsafe { &*(lparam as *const DRAWITEMSTRUCT) });
+                self.draw_item(unsafe { &*(lparam as *const DRAWITEMSTRUCT) });
                 return Some(1);
             }
             WM_TIMER => self.on_timer(wparam),
@@ -612,24 +623,6 @@ impl Ui {
         }
         Some(0)
     }
-}
-
-/// Every second row is a bit darker.
-fn color_row(draw: &mut NMLVCUSTOMDRAW) -> LRESULT {
-    let result = match draw.nmcd.dwDrawStage {
-        CDDS_PREPAINT => CDRF_NOTIFYITEMDRAW,
-        CDDS_ITEMPREPAINT => {
-            draw.clrText = theme::TEXT;
-            draw.clrTextBk = if draw.nmcd.dwItemSpec.is_multiple_of(2) {
-                theme::CARD
-            } else {
-                theme::ROW
-            };
-            CDRF_DODEFAULT
-        }
-        _ => CDRF_DODEFAULT,
-    };
-    result as LRESULT
 }
 
 /// `SMTrainer.exe` waits for the next game only if the player did not close the window.

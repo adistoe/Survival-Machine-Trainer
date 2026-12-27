@@ -3,13 +3,14 @@
 use std::ops::Deref;
 
 use trainer_common::wide::{from_wide, wide};
-use windows_sys::Win32::Foundation::{LPARAM, WPARAM};
+use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, RECT, WPARAM};
 use windows_sys::Win32::UI::Controls::{
-    LVCF_TEXT, LVCF_WIDTH, LVCOLUMNW, LVIF_TEXT, LVIS_FOCUSED, LVIS_SELECTED, LVITEMW,
-    LVM_DELETEITEM, LVM_ENSUREVISIBLE, LVM_GETCOLUMNWIDTH, LVM_GETITEMCOUNT, LVM_GETITEMTEXTW,
-    LVM_GETNEXTITEM, LVM_INSERTCOLUMNW, LVM_INSERTITEMW, LVM_SETCOLUMNW, LVM_SETCOLUMNWIDTH,
-    LVM_SETEXTENDEDLISTVIEWSTYLE, LVM_SETITEMSTATE, LVM_SETITEMTEXTW, LVM_SETSELECTIONMARK,
-    LVNI_SELECTED,
+    HDM_GETITEMCOUNT, LVCF_TEXT, LVCF_WIDTH, LVCOLUMNW, LVIF_TEXT, LVIR_BOUNDS, LVIS_FOCUSED,
+    LVIS_SELECTED, LVITEMW, LVM_DELETEITEM, LVM_ENSUREVISIBLE, LVM_GETCOLUMNW, LVM_GETCOLUMNWIDTH,
+    LVM_GETHEADER, LVM_GETITEMCOUNT, LVM_GETITEMRECT, LVM_GETITEMSTATE, LVM_GETITEMTEXTW,
+    LVM_GETNEXTITEM, LVM_INSERTCOLUMNW, LVM_INSERTITEMW, LVM_SETBKCOLOR, LVM_SETCOLUMNW,
+    LVM_SETCOLUMNWIDTH, LVM_SETEXTENDEDLISTVIEWSTYLE, LVM_SETITEMSTATE, LVM_SETITEMTEXTW,
+    LVM_SETSELECTIONMARK, LVNI_SELECTED,
 };
 
 use super::Window;
@@ -36,6 +37,11 @@ impl List {
         self.send_number(LVM_SETEXTENDEDLISTVIEWSTYLE, 0, style as LPARAM);
     }
 
+    /// The color below the rows.
+    pub fn set_background(self, color: COLORREF) {
+        self.send_number(LVM_SETBKCOLOR, 0, color as LPARAM);
+    }
+
     pub fn insert_column(self, index: usize, width: i32) {
         // Windows never shows the title of a column that was created without a text.
         let mut text = wide(" ");
@@ -56,6 +62,27 @@ impl List {
             ..Default::default()
         };
         self.send_struct(LVM_SETCOLUMNW, index, &mut column);
+    }
+
+    pub fn column_title(self, index: usize) -> String {
+        let mut text = [0; 128];
+        let mut column = LVCOLUMNW {
+            mask: LVCF_TEXT,
+            pszText: text.as_mut_ptr(),
+            cchTextMax: text.len() as i32,
+            ..Default::default()
+        };
+        self.send_struct(LVM_GETCOLUMNW, index, &mut column);
+        from_wide(&text)
+    }
+
+    /// The row with the titles of the columns.
+    pub fn header(self) -> Window {
+        Window(self.send_number(LVM_GETHEADER, 0, 0) as HWND)
+    }
+
+    pub fn column_count(self) -> usize {
+        usize::try_from(self.header().send_number(HDM_GETITEMCOUNT, 0, 0)).unwrap_or(0)
     }
 
     pub fn column_width(self, index: usize) -> i32 {
@@ -111,6 +138,20 @@ impl List {
         };
         self.send_struct(LVM_GETITEMTEXTW, row, &mut item);
         from_wide(&text)
+    }
+
+    /// The place of a row with all its columns.
+    pub fn row_rect(self, row: usize) -> RECT {
+        let mut rect = RECT {
+            left: LVIR_BOUNDS as i32,
+            ..Default::default()
+        };
+        self.send_struct(LVM_GETITEMRECT, row, &mut rect);
+        rect
+    }
+
+    pub fn is_selected(self, row: usize) -> bool {
+        self.send_number(LVM_GETITEMSTATE, row, LVIS_SELECTED as LPARAM) != 0
     }
 
     /// Changes a cell without flicker if it is the same.

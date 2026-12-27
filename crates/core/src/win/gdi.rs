@@ -1,13 +1,13 @@
 //! Drawing.
 
 use trainer_common::wide::wide;
-use windows_sys::Win32::Foundation::{COLORREF, POINT, RECT, SIZE};
+use windows_sys::Win32::Foundation::{COLORREF, RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontIndirectW, CreatePen,
-    CreateSolidBrush, DRAW_TEXT_FORMAT, DeleteDC, DeleteObject, DrawFocusRect, DrawTextW, FillRect,
-    GetDC, GetStockObject, GetTextExtentPoint32W, HBRUSH, HDC, HFONT, HGDIOBJ, LOGFONTW, LineTo,
-    MoveToEx, NULL_PEN, PS_SOLID, Polygon, ReleaseDC, RoundRect, SRCCOPY, SelectObject, SetBkMode,
-    SetTextColor, TRANSPARENT,
+    CreateSolidBrush, DRAW_TEXT_FORMAT, DeleteDC, DeleteObject, DrawFocusRect, DrawTextW,
+    ExcludeClipRect, FillRect, FrameRect, GetDC, GetTextExtentPoint32W, GetWindowDC, HBRUSH, HDC,
+    HFONT, HGDIOBJ, LOGFONTW, LineTo, MoveToEx, PS_SOLID, ReleaseDC, SRCCOPY, SelectObject,
+    SetBkMode, SetTextColor, SetViewportOrgEx, TRANSPARENT,
 };
 
 use super::Window;
@@ -92,11 +92,11 @@ impl Canvas {
         }
     }
 
-    /// Draws shapes without a border until the result is dropped.
+    /// Uses the font of a control until the result is dropped.
     #[must_use]
-    pub fn select_no_pen(self) -> Selected<'static> {
-        // SAFETY: Stock objects always exist.
-        let before = unsafe { SelectObject(self.0, GetStockObject(NULL_PEN)) };
+    pub fn select_font(self, font: HFONT) -> Selected<'static> {
+        // SAFETY: The fonts live as long as the controls.
+        let before = unsafe { SelectObject(self.0, font) };
         Selected {
             canvas: self,
             before,
@@ -117,24 +117,16 @@ impl Canvas {
         }
     }
 
-    pub fn round_rect(self, rect: RECT, radius: i32) {
-        // SAFETY: Has no requirements.
-        unsafe {
-            RoundRect(
-                self.0,
-                rect.left,
-                rect.top,
-                rect.right,
-                rect.bottom,
-                radius,
-                radius,
-            );
-        }
+    /// The border of a rectangle.
+    pub fn frame(self, rect: RECT, brush: &Object) {
+        // SAFETY: The brush is valid.
+        unsafe { FrameRect(self.0, &rect, brush.as_brush()) };
     }
 
-    pub fn polygon(self, points: &[POINT]) {
-        // SAFETY: The number matches the points.
-        unsafe { Polygon(self.0, points.as_ptr(), points.len() as i32) };
+    /// Nothing is drawn into this rectangle any more.
+    pub fn exclude(self, rect: RECT) {
+        // SAFETY: Has no requirements.
+        unsafe { ExcludeClipRect(self.0, rect.left, rect.top, rect.right, rect.bottom) };
     }
 
     pub fn focus_rect(self, rect: RECT) {
@@ -170,14 +162,19 @@ impl Canvas {
     }
 
     /// Draws into a picture first and shows it at once, so that nothing flickers.
-    pub fn buffered(self, width: i32, height: i32, draw: impl FnOnce(Canvas)) {
+    pub fn buffered(self, rect: RECT, draw: impl FnOnce(Canvas)) {
         // SAFETY: Everything that is created here is released at the end.
         unsafe {
+            let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
             let memory = CreateCompatibleDC(self.0);
             let bitmap = CreateCompatibleBitmap(self.0, width.max(1), height.max(1));
             let before = SelectObject(memory, bitmap);
+            SetViewportOrgEx(memory, -rect.left, -rect.top, std::ptr::null_mut());
             draw(Canvas(memory));
-            BitBlt(self.0, 0, 0, width, height, memory, 0, 0, SRCCOPY);
+            SetViewportOrgEx(memory, 0, 0, std::ptr::null_mut());
+            BitBlt(
+                self.0, rect.left, rect.top, width, height, memory, 0, 0, SRCCOPY,
+            );
             SelectObject(memory, before);
             DeleteObject(bitmap);
             DeleteDC(memory);
@@ -198,6 +195,13 @@ impl WindowCanvas {
         Self { window, canvas }
     }
 
+    /// With the border of the window, which starts at its top left corner.
+    pub fn with_border(window: Window) -> Self {
+        // SAFETY: Released on drop.
+        let canvas = Canvas(unsafe { GetWindowDC(window.0) });
+        Self { window, canvas }
+    }
+
     pub fn screen() -> Self {
         Self::new(Window(std::ptr::null_mut()))
     }
@@ -205,7 +209,7 @@ impl WindowCanvas {
 
 impl Drop for WindowCanvas {
     fn drop(&mut self) {
-        // SAFETY: Comes from `GetDC` for the same window.
+        // SAFETY: Belongs to the same window.
         unsafe { ReleaseDC(self.window.0, self.canvas.0) };
     }
 }

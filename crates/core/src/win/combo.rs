@@ -1,9 +1,10 @@
 //! Drop-down lists.
 
-use trainer_common::wide::wide;
+use trainer_common::wide::{from_wide, wide};
 use windows_sys::Win32::Foundation::LPARAM;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CB_ADDSTRING, CB_GETCURSEL, CB_RESETCONTENT, CB_SETCURSEL, CB_SETITEMDATA,
+    CB_ADDSTRING, CB_GETCURSEL, CB_GETLBTEXT, CB_GETLBTEXTLEN, CB_RESETCONTENT, CB_SETCURSEL,
+    CB_SETITEMDATA, CB_SETITEMHEIGHT,
 };
 
 use super::Window;
@@ -19,6 +20,28 @@ impl Combo {
 
     pub fn select(self, index: usize) {
         self.0.send_number(CB_SETCURSEL, index, 0);
+    }
+
+    /// The text of an entry.
+    pub fn entry(self, index: usize) -> String {
+        let length = self.0.send_number(CB_GETLBTEXTLEN, index, 0);
+        let Ok(length) = usize::try_from(length) else {
+            return String::new();
+        };
+        let mut text = vec![0u16; length + 1];
+        // SAFETY: The text and its zero fit.
+        unsafe {
+            self.0
+                .send(CB_GETLBTEXT, index, text.as_mut_ptr() as LPARAM)
+        };
+        from_wide(&text)
+    }
+
+    /// The height of the closed list and of each entry.
+    pub fn set_heights(self, closed: i32, entry: i32) {
+        self.0
+            .send_number(CB_SETITEMHEIGHT, usize::MAX, closed as LPARAM);
+        self.0.send_number(CB_SETITEMHEIGHT, 0, entry as LPARAM);
     }
 
     pub fn clear(self) {

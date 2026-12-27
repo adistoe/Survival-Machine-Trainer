@@ -16,8 +16,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::Ui;
-use super::controls::Search;
-use super::options::{Kind, OptionInfo};
+use super::controls::{OptionControls, Search};
+use super::options::OptionInfo;
 use super::state::State;
 use crate::game::options::Id;
 use crate::settings::Settings;
@@ -41,7 +41,7 @@ impl Section {
     }
 }
 
-/// A white area.
+/// An area with a title row.
 #[derive(Clone)]
 pub struct Card {
     pub rect: RECT,
@@ -97,15 +97,69 @@ const TABLE_HEAD: i32 = 36;
 const ROW: i32 = 26;
 /// From one row of controls to the next
 const LINE: i32 = 30;
-/// From one check box to the next
+/// From one switch to the next
 const CHECK: i32 = 22;
 const TEXT: i32 = 18;
+/// A field for a number with its unit
+const NUMBER: i32 = 72;
 /// Between two buttons
 const GAP: i32 = 6;
 const STATUS_BAR: i32 = 34;
 
 fn div_ceil(a: i32, b: i32) -> i32 {
     (a + b - 1) / b
+}
+
+/// A column of options.
+#[derive(Debug, PartialEq, Eq)]
+struct Column {
+    left: i32,
+    width: i32,
+    /// The width of the labels in front of the numbers
+    label: i32,
+}
+
+/// Distributes switches and labels with numbers over as many columns as fit. What is left of the
+/// width is shared equally.
+fn fit_columns(
+    (switches, labels): (&[i32], &[i32]),
+    number: i32,
+    gap: i32,
+    width: i32,
+) -> Vec<Column> {
+    const MOST: usize = 6;
+    let widest = |all: &[i32], column, count| {
+        let column = all.iter().skip(column).step_by(count);
+        column.copied().max().unwrap_or(0)
+    };
+    let columns = |count: usize| -> Vec<Column> {
+        (0..count)
+            .map(|column| {
+                let label = widest(labels, column, count);
+                Column {
+                    left: 0,
+                    width: widest(switches, column, count).max(label + number),
+                    label,
+                }
+            })
+            .collect()
+    };
+    let needed = |columns: &[Column]| {
+        let widths: i32 = columns.iter().map(|column| column.width).sum();
+        widths + gap * (columns.len() as i32 - 1)
+    };
+    let mut columns = (2..=MOST)
+        .rev()
+        .map(columns)
+        .find(|columns| needed(columns) <= width)
+        .unwrap_or_else(|| columns(1));
+    let spare = (width - needed(&columns)).max(0) / columns.len() as i32;
+    let mut left = 0;
+    for column in &mut columns {
+        column.left = left;
+        left += column.width + gap + spare;
+    }
+    columns
 }
 
 /// The top left corner and the width of an area.
@@ -184,7 +238,7 @@ impl<'a> Arrangement<'a> {
         self.put(window, x, y + self.s(5), width, self.s(TEXT));
     }
 
-    /// A check box in a row that starts at `y`.
+    /// A switch in a row that starts at `y`.
     fn check(&self, window: Window, x: i32, y: i32, width: i32) {
         self.put(window, x, y + self.s(3), width, self.s(20));
     }
@@ -476,34 +530,52 @@ impl<'a> Arrangement<'a> {
         end + self.s(ROW)
     }
 
-    /// Check boxes or numbers of a section, in as many columns as fit.
-    fn options(&self, section: Section, are_checks: bool, area: Area) -> i32 {
-        let Area { x, y, width } = area;
-        // Three numbers have to fit into the left half.
-        let (label, least, most) = match section {
-            Section::World if are_checks => (0, 212, 3),
-            Section::World => (114, 188, 3),
-            Section::Player | Section::Activity => (132, 212, 6),
-        };
-        let label = self.s(label);
-        let row = self.s(if are_checks { CHECK } else { LINE });
-        let columns = (width / self.s(least)).clamp(1, most);
-        let column = width / columns;
-        let options = self.ui.controls.options().filter(|(option, _)| {
+    /// The options of a section without those that have a place of their own.
+    fn section_options(
+        &self,
+        section: Section,
+        are_checks: bool,
+    ) -> impl Iterator<Item = &'a OptionControls> {
+        let options = self.ui.controls.options().filter(move |(option, _)| {
             option.section == section && option.is_check() == are_checks && !is_placed_apart(option)
         });
+        options.map(|(_, controls)| controls)
+    }
+
+    /// As many columns as fit, each as wide as its longest text needs. Switches and numbers share
+    /// them.
+    fn columns(&self, section: Section, width: i32) -> Vec<Column> {
+        let switches: Vec<i32> = self
+            .section_options(section, true)
+            .map(|controls| self.ui.switch_width(controls.field))
+            .collect();
+        let labels: Vec<i32> = self
+            .section_options(section, false)
+            .filter_map(|controls| controls.label)
+            .map(|label| self.ui.text_size(&label.text()).cx + self.s(10))
+            .collect();
+        let widths = (&switches[..], &labels[..]);
+        fit_columns(widths, self.s(NUMBER), self.s(14), width)
+    }
+
+    /// Switches or numbers of a section.
+    fn options(&self, section: Section, are_checks: bool, area: Area) -> i32 {
+        let Area { x, y, width } = area;
+        let row = self.s(if are_checks { CHECK } else { LINE });
+        let columns = self.columns(section, width);
         let mut count = 0;
-        for (index, (option, controls)) in (0..).zip(options) {
-            count = index + 1;
-            let (left, top) = (x + index % columns * column, y + index / columns * row);
-            if matches!(option.kind, Kind::Check) {
-                self.check(controls.field, left, top, column - self.s(6));
+        for (index, controls) in self.section_options(section, are_checks).enumerate() {
+            count = index as i32 + 1;
+            let column = &columns[index % columns.len()];
+            let (left, top) = (x + column.left, y + (index / columns.len()) as i32 * row);
+            if are_checks {
+                self.check(controls.field, left, top, column.width);
                 continue;
             }
             if let Some(control) = controls.label {
-                self.text(control, left, top, label - self.s(2));
+                self.text(control, left, top, column.label - self.s(2));
             }
-            let field = left + label;
+            let field = left + column.label;
             self.field(controls.field, field, top, self.s(50));
             if let Some(unit) = controls.unit {
                 self.text(unit, field + self.s(54), top, self.s(18));
@@ -512,7 +584,7 @@ impl<'a> Arrangement<'a> {
         if count == 0 {
             return y;
         }
-        y + div_ceil(count, columns) * row + self.s(4)
+        y + div_ceil(count, columns.len() as i32) * row + self.s(4)
     }
 
     fn player_action(&self, button: Window, hint: Window, area: Area) {
@@ -552,12 +624,15 @@ impl<'a> Arrangement<'a> {
             left += self.s(84 + GAP);
         }
         left += self.s(6);
-        self.check(controls.middle, left, y, self.s(110));
-        left += self.s(114);
+        let switch = self.ui.switch_width(controls.middle);
+        self.check(controls.middle, left, y, switch);
+        left += switch + self.s(12);
         if let Some(freeze) = self.ui.controls.option(Id::FreezeTime) {
-            self.check(freeze.field, left, y, self.s(126));
+            let switch = self.ui.switch_width(freeze.field);
+            self.check(freeze.field, left, y, switch);
+            left += switch;
         }
-        left = middle.max(left + self.s(138));
+        left = middle.max(left + self.s(12));
         let list = self.s(206);
         if left + label + list > x + width {
             y += self.s(LINE);
@@ -747,5 +822,33 @@ impl Ui {
         if self.layout.scroll.replace(position) != position {
             self.arrange();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lefts(width: i32) -> Vec<i32> {
+        let columns = fit_columns((&[50, 90, 50], &[30, 30, 30, 40]), 20, 10, width);
+        columns.iter().map(|column| column.left).collect()
+    }
+
+    #[test]
+    fn columns() {
+        // 50 + 90 + 50 + 60 with three gaps
+        assert_eq!(lefts(280), [0, 60, 160, 220]);
+        // The fourth number is below the first switch, which makes this column wider.
+        assert_eq!(lefts(279), [0, 89, 208]);
+        assert_eq!(lefts(100), [0]);
+        assert_eq!(lefts(10), [0]);
+    }
+
+    #[test]
+    fn labels_are_as_wide_as_needed() {
+        let columns = fit_columns((&[50, 90], &[30, 30, 40]), 20, 10, 160);
+        let labels: Vec<i32> = columns.iter().map(|column| column.label).collect();
+        assert_eq!(labels, [40, 30]);
+        assert_eq!(columns[0].width, 60);
     }
 }

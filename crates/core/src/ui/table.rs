@@ -224,6 +224,20 @@ impl Table {
         self.view.with(|view| view.get(row).copied())
     }
 
+    /// The durability of the item in a row as a share and in numbers, if the column shows it.
+    pub fn durability(&self, data: &Data, row: usize, column: usize) -> Option<(f64, String)> {
+        if self.content != Content::Items || column != DURABILITY {
+            return None;
+        }
+        let entry = self.view.with(|view| view.get(row).copied())?;
+        data.stacks.with(|all| {
+            let stack = all.get(entry)?;
+            let (now, max) = (durability(stack)?, max_durability(stack)?);
+            let numbers = format!("{}/{}", now.round(), max.round());
+            Some(((now / max).into(), numbers))
+        })
+    }
+
     pub fn row_count(&self) -> usize {
         self.view.with(Vec::len)
     }
@@ -494,6 +508,22 @@ mod tests {
         assert_eq!(table.settings.int("ItemsSortBy", 0), -1);
         click(9);
         assert_eq!(table.sorting.get(), None);
+    }
+
+    #[test]
+    fn durability_bars() {
+        let data = data();
+        let table = TempTable::new(Content::Items);
+        table.show(&data, vec![2, 1, 3], None, false);
+        let (share, numbers) = table.durability(&data, 0, DURABILITY).unwrap();
+        assert!((share - 0.9).abs() < 1e-6);
+        assert_eq!(numbers, "90/100");
+        assert_eq!(table.durability(&data, 0, 0), None);
+        // Does not wear out
+        assert_eq!(table.durability(&data, 1, DURABILITY), None);
+        // Unknown maximum
+        assert_eq!(table.durability(&data, 2, DURABILITY), None);
+        assert_eq!(table.durability(&data, 9, DURABILITY), None);
     }
 
     #[test]

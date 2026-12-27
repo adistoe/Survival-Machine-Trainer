@@ -117,7 +117,7 @@ Your antivirus program may report the trainer, even if nothing is wrong with it 
 
 **Kill all zombies** affects only zombies near you that are loaded. As the kills count as yours, they can also trigger loot, statistics and achievements.
 
-**Spawn zombies:** Tick the types you want, enter a number from 1 to 100 and click "Spawn zombies". Each zombie gets a random type out of the ticked ones, so tick only one for a certain type. They appear 7 to 14 meters around you and are normal enemies of the game. Types that the game has not loaded are left out.
+**Spawn zombies:** Switch on the types you want, enter a number from 1 to 100 and click "Spawn zombies". Each zombie gets one of these types at random, so switch on only one for a certain type. They appear 7 to 14 meters around you and are normal enemies of the game. Types that the game has not loaded are left out.
 
 **Time and weather:** Time only moves forward, so every switch to a new day counts as a day for the game. While the time is frozen, the other timers of the game go on. A blizzard is the real one of the game: it makes you freeze and covers parts of the machine with ice. Rain is only visible to you, not to other players.
 

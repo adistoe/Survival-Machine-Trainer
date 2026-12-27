@@ -12,6 +12,7 @@ mod language;
 mod layout;
 mod options;
 mod panel;
+mod skin;
 mod state;
 mod table;
 mod theme;

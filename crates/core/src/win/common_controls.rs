@@ -24,7 +24,7 @@ use windows_sys::Win32::UI::Shell::SUBCLASSPROC;
 use windows_sys::Win32::UI::WindowsAndMessaging::WM_NCDESTROY;
 use windows_sys::core::{BOOL, w};
 
-use super::{List, Window};
+use super::Window;
 use crate::log;
 
 // Flags of `ACTCTXW`
@@ -174,8 +174,8 @@ unsafe extern "system" fn subclass_proc(
     result.ok().flatten().unwrap_or_else(|| message.default())
 }
 
-/// Gives a table the look of the Explorer.
-pub fn use_explorer_theme(list: List) {
+/// Gives a window dark scroll bars, as in the dark Explorer. Older versions of Windows ignore it.
+pub fn use_dark_theme(window: Window) {
     // SAFETY: The names are zero-terminated.
-    unsafe { SetWindowTheme(list.0.0, w!("Explorer"), std::ptr::null()) };
+    unsafe { SetWindowTheme(window.0, w!("DarkMode_Explorer"), std::ptr::null()) };
 }

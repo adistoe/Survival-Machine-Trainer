@@ -6,15 +6,17 @@ use std::ptr::null;
 
 use trainer_common::wide::wide;
 use windows_sys::Win32::Foundation::HINSTANCE;
-use windows_sys::Win32::System::SystemServices::{SS_ENDELLIPSIS, SS_LEFT, SS_NOPREFIX, SS_RIGHT};
+use windows_sys::Win32::System::SystemServices::{
+    SS_ENDELLIPSIS, SS_LEFT, SS_NOPREFIX, SS_OWNERDRAW, SS_RIGHT,
+};
 use windows_sys::Win32::UI::Controls::{
     EM_SETLIMITTEXT, EM_SETMARGINS, LVS_EX_DOUBLEBUFFER, LVS_EX_FULLROWSELECT, LVS_EX_INFOTIP,
     LVS_EX_LABELTIP, LVS_NOSORTHEADER, LVS_REPORT, LVS_SHOWSELALWAYS, LVS_SINGLESEL, WC_LISTVIEWW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    BS_AUTOCHECKBOX, BS_OWNERDRAW, CBS_DROPDOWNLIST, CreateWindowExW, EC_RIGHTMARGIN,
-    ES_AUTOHSCROLL, ES_CENTER, ES_NUMBER, SW_HIDE, SW_SHOWNA, WS_CHILD, WS_CLIPSIBLINGS,
-    WS_EX_CLIENTEDGE, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    BS_AUTOCHECKBOX, BS_OWNERDRAW, CBS_DROPDOWNLIST, CBS_HASSTRINGS, CBS_OWNERDRAWFIXED,
+    CreateWindowExW, EC_RIGHTMARGIN, ES_AUTOHSCROLL, ES_CENTER, ES_NUMBER, SW_HIDE, SW_SHOWNA,
+    WS_CHILD, WS_CLIPSIBLINGS, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 use windows_sys::core::{PCWSTR, w};
 
@@ -22,13 +24,14 @@ use super::actions::key;
 use super::drawing::on_button;
 use super::layout::Section;
 use super::options::{Kind, OPTIONS, OptionInfo, number_text};
+use super::skin::{on_combo, on_field, on_list, on_switch, on_text};
 use super::table::{Content, Table};
-use super::theme::Theme;
+use super::theme::{self, Theme};
 use crate::app::VERSION;
 use crate::game::options::Id;
 use crate::game::zombies::{DEFAULT_SPAWN, MAX_SPAWN, TYPES};
 use crate::settings::Settings;
-use crate::win::common_controls::{subclass, use_explorer_theme};
+use crate::win::common_controls::{subclass, use_dark_theme};
 use crate::win::gdi::Object;
 use crate::win::{Combo, List, Window};
 
@@ -208,6 +211,11 @@ pub struct StatusBar {
 pub struct Groups {
     /// On the background of the window
     pub on_background: BTreeSet<Window>,
+    /// On the title row of a card
+    pub on_head: BTreeSet<Window>,
+    /// Input fields and what lies on them
+    pub fields: BTreeSet<Window>,
+    pub switches: BTreeSet<Window>,
     /// Texts in grey
     pub muted: BTreeSet<Window>,
     /// The English texts
@@ -281,10 +289,17 @@ impl Builder<'_> {
         control
     }
 
+    fn on_head(&mut self, control: Window) -> Window {
+        self.groups.on_head.insert(control);
+        control
+    }
+
     /// A text that is not translated.
     fn text(&mut self, text: &str) -> Window {
         let style = SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS;
-        self.control(w!("STATIC"), text, style, 0, id::NONE)
+        let label = self.control(w!("STATIC"), text, style, 0, id::NONE);
+        subclass(label, on_text);
+        label
     }
 
     fn label(&mut self, text: &'static str) -> Window {
@@ -296,6 +311,13 @@ impl Builder<'_> {
         let label = self.label(text);
         label.set_font(font.as_font());
         label
+    }
+
+    /// The title of a table.
+    fn card_title(&mut self, text: &'static str) -> Window {
+        let theme = self.theme;
+        let title = self.heading(text, &theme.section);
+        self.on_head(title)
     }
 
     fn muted(&mut self, label: Window) -> Window {
@@ -315,26 +337,37 @@ impl Builder<'_> {
         self.translated(button, text)
     }
 
+    /// A check box, drawn as a switch.
     fn check(&mut self, text: &'static str, id: u16) -> Window {
         let style = BS_AUTOCHECKBOX as u32 | WS_TABSTOP;
         let check = self.control(w!("BUTTON"), "", style, 0, id);
+        subclass(check, on_switch);
+        self.groups.switches.insert(check);
         self.translated(check, text)
     }
 
     fn combo(&mut self, id: u16) -> Combo {
-        let style = CBS_DROPDOWNLIST as u32 | WS_VSCROLL | WS_TABSTOP;
-        Combo(self.control(w!("COMBOBOX"), "", style, 0, id))
+        let style = CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS;
+        let style = style as u32 | WS_VSCROLL | WS_TABSTOP;
+        let combo = Combo(self.control(w!("COMBOBOX"), "", style, 0, id));
+        combo.set_heights(self.theme.scale(18), self.theme.scale(20));
+        subclass(combo.0, on_combo);
+        combo
     }
 
     fn edit(&mut self, text: &str, style: i32, id: u16) -> Window {
         let style = (style | ES_AUTOHSCROLL) as u32 | WS_TABSTOP;
-        self.control(w!("EDIT"), text, style, WS_EX_CLIENTEDGE, id)
+        let field = self.control(w!("EDIT"), text, style, 0, id);
+        subclass(field, on_field);
+        self.groups.fields.insert(field);
+        field
     }
 
     fn search(&mut self, id: u16, cross_id: u16) -> Search {
         // The first one of two controls is on top.
         let cross = self.control(w!("BUTTON"), "", BS_OWNERDRAW as u32, 0, cross_id);
         subclass(cross, on_button);
+        self.groups.fields.insert(cross);
         let field = self.edit("", 0, id);
         let margin = self.theme.scale(20) as isize;
         field.send_number(EM_SETMARGINS, EC_RIGHTMARGIN as usize, margin << 16);
@@ -344,7 +377,10 @@ impl Builder<'_> {
     fn list(&mut self, style: u32, ex_style: u32, id: u16) -> List {
         let style = style | LVS_REPORT | LVS_SINGLESEL | WS_TABSTOP;
         let list = List(self.control(WC_LISTVIEWW, "", style, 0, id));
-        use_explorer_theme(list);
+        use_dark_theme(list.0);
+        subclass(list.0, on_list);
+        list.set_background(theme::CARD);
+        list.set_font(self.theme.rows.as_font());
         list.set_extended_style(ex_style | LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
         list
     }
@@ -365,13 +401,13 @@ impl Builder<'_> {
     }
 
     fn title_bar(&mut self) -> TitleBar {
-        let title = self.text(super::TITLE);
-        title.set_font(self.theme.title.as_font());
+        let title = self.control(w!("STATIC"), super::TITLE, SS_OWNERDRAW, 0, id::NONE);
         self.on_background(title);
         let version = self.text(&format!("Survival Machine · {VERSION}"));
         self.muted(version);
         self.on_background(version);
         let language_label = self.control(w!("STATIC"), "", SS_RIGHT, 0, id::NONE);
+        subclass(language_label, on_text);
         self.translated(language_label, "Language:");
         self.on_background(language_label);
         let language = self.combo(id::LANGUAGE);
@@ -390,14 +426,14 @@ impl Builder<'_> {
     }
 
     fn inventory_controls(&mut self) -> InventoryControls {
-        let theme = self.theme;
         InventoryControls {
-            inventories_title: self.heading("Inventories and storage", &theme.section),
+            inventories_title: self.card_title("Inventories and storage"),
             inventory_search: self.search(id::INVENTORY_SEARCH, id::CLEAR_INVENTORY_SEARCH),
             inventories: self.table(Content::Inventories),
-            items_title: self.heading("Items", &theme.section),
+            items_title: self.card_title("Items"),
             items_of: {
                 let label = self.text("");
+                self.on_head(label);
                 self.muted(label)
             },
             item_search: self.search(id::ITEM_SEARCH, id::CLEAR_ITEM_SEARCH),
@@ -408,7 +444,7 @@ impl Builder<'_> {
             delete: self.button("Delete", id::DELETE),
             repair: self.button("Repair", id::REPAIR),
             repair_all: self.button("Repair all in this inventory", id::REPAIR_ALL),
-            catalog_title: self.heading("Add items", &theme.section),
+            catalog_title: self.card_title("Add items"),
             catalog_search: self.search(id::CATALOG_SEARCH, id::CLEAR_CATALOG_SEARCH),
             catalog: self.table(Content::Catalog),
             add_amount_label: self.label("Amount:"),
