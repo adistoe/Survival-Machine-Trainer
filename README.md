@@ -59,7 +59,7 @@ This is a fan project without any connection to the developer or publisher of th
 | Settings | Window, columns, sorting, language and all options are saved at once and kept for the next start |
 | Reset all options | Sets all options and the choice of zombies back to their default values |
 | Activity | Lists what the trainer has done, newest first |
-| Automatic refresh | Keeps the tables up to date while you play |
+| Automatic refresh | Keeps the tables and the language up to date while you play |
 | Reload | Loads a new version of the trainer without restarting the game |
 | Diagnostics | Writes a report about the relevant game classes, changes nothing in the game |
 

@@ -60,9 +60,28 @@ pub struct Inventories {
     pub message: String,
 }
 
+/// Notices when the game uses another language than the names of the item types.
+#[derive(Default)]
+struct LanguageWatch {
+    /// The language of the names
+    current: String,
+    /// The language at the last check
+    last: String,
+}
+
+impl LanguageWatch {
+    /// Only true from the second check on, because the game first loads the new texts.
+    fn is_outdated(&mut self, code: &str) -> bool {
+        let is_settled = self.last == code;
+        code.clone_into(&mut self.last);
+        is_settled && !code.is_empty() && self.current != code
+    }
+}
+
 #[derive(Default)]
 struct State {
     names: ItemNames,
+    watch: LanguageWatch,
     local: LocalInventories,
 }
 
@@ -205,7 +224,7 @@ fn load_definitions(names: &mut ItemNames) -> Result<Vec<Definition>> {
     Ok(definitions)
 }
 
-/// Finds all inventories and, if none are known yet, all item types.
+/// Finds all inventories and, if none are known yet or the language has changed, all item types.
 pub fn load(known_definitions: usize, is_quiet: bool) -> Result<Inventories> {
     state().load(known_definitions, is_quiet)
 }
@@ -237,13 +256,20 @@ pub fn set_language(language: Language) -> Result<Inventories> {
 impl State {
     fn load(&mut self, known_definitions: usize, is_quiet: bool) -> Result<Inventories> {
         let classes = classes()?;
-        lang::set_german(self.names.language().wanted_code().starts_with("de"));
+        let code = self.names.language().wanted_code();
+        lang::set_german(code.starts_with("de"));
+        let is_outdated = self.watch.is_outdated(&code);
         let roles = find_roles();
         let local = roles.iter().filter(|(_, role)| role.is_local());
         self.local = local.map(|(&inventory, _)| inventory).collect();
         let collections = load_collections(classes.inventory, &roles);
-        let definitions = if known_definitions == 0 {
-            Some(load_definitions(&mut self.names)?)
+        if is_outdated {
+            self.names.read_again();
+        }
+        let definitions = if known_definitions == 0 || is_outdated {
+            let definitions = load_definitions(&mut self.names)?;
+            self.watch.current = code;
+            Some(definitions)
         } else {
             None
         };
@@ -398,5 +424,26 @@ pub fn add(collection: Obj, definition: Obj, amount: i32) -> String {
             result,
             "rejected by the game (storage full or item not allowed here?)",
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn language_changes() {
+        let mut watch = LanguageWatch::default();
+        watch.is_outdated("en");
+        watch.current = "en".to_owned();
+        assert!(!watch.is_outdated("en"));
+        // The new texts may still be loading.
+        assert!(!watch.is_outdated("de"));
+        assert!(watch.is_outdated("de"));
+        watch.current = "de".to_owned();
+        assert!(!watch.is_outdated("de"));
+        // The language of the game is unknown for a moment.
+        assert!(!watch.is_outdated(""));
+        assert!(!watch.is_outdated(""));
     }
 }

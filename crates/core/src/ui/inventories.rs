@@ -1,6 +1,7 @@
 //! Fills the tables of the inventories, their items and all item types.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::Duration;
 
 use super::table::Table;
@@ -247,9 +248,10 @@ impl Ui {
         if answer.is_none() {
             return;
         }
+        let definitions = self.data.definitions.get();
         self.use_inventories(answer, "");
         self.update_language();
-        if self.data.definitions.with(Vec::len) != known {
+        if !Rc::ptr_eq(&definitions, &self.data.definitions.get()) {
             self.fill_catalog(id.as_deref(), false);
         }
         if *before != *self.data.collections.get() {

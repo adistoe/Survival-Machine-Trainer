@@ -50,10 +50,15 @@ impl ItemNames {
         self.language == language && is_known
     }
 
-    /// Drops everything that belongs to the last save.
-    pub fn forget(&mut self) {
+    /// Reads the names again, because the game uses another language now.
+    pub fn read_again(&mut self) {
         self.cache.clear();
         self.locale_code = None;
+    }
+
+    /// Drops everything that belongs to the last save.
+    pub fn forget(&mut self) {
+        self.read_again();
         self.locale = None;
     }
 
