@@ -210,7 +210,7 @@ impl<'a> Arrangement<'a> {
     fn title_bar(&self, y: i32) -> i32 {
         let bar = &self.ui.controls.title;
         let mut x = self.panel - self.margin;
-        for button in [bar.reload, bar.diagnostics, bar.refresh] {
+        for button in [bar.reload, bar.diagnostics] {
             x -= self.s(110);
             self.put(button, x, y + self.s(20), self.s(110), self.row);
             x -= self.s(8);

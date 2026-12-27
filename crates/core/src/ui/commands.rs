@@ -45,7 +45,6 @@ impl Ui {
             return;
         }
         match id {
-            id::REFRESH => self.refresh(),
             id::RELOAD => {
                 self.status(t("Reloading editor …"));
                 request_reload();

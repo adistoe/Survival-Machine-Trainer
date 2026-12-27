@@ -11,7 +11,6 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Select an inventory on the left.",
         "Wähle links ein Inventar.",
     ),
-    ("Refresh", "Aktualisieren"),
     ("Diagnostics", "Diagnose"),
     ("Reload", "Neu laden"),
     ("Items", "Items"),
@@ -216,8 +215,8 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("(no name)", "(ohne Name)"),
     ("(unknown)", "(unbekannt)"),
     (
-        "No inventories found. Load a save first, then click “Refresh”.",
-        "Keine Inventare gefunden. Lade zuerst einen Spielstand und klicke dann auf „Aktualisieren“.",
+        "No inventories found. Load a save first.",
+        "Keine Inventare gefunden. Lade zuerst einen Spielstand.",
     ),
     (" inventories/storages and ", " Inventare/Lager und "),
     (
@@ -229,8 +228,8 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Keine Texte für diese Sprache gefunden (im Spiel evtl. nicht geladen). Namen werden aus der ID gebildet.",
     ),
     (
-        "This inventory no longer exists. Please click “Refresh”.",
-        "Dieses Inventar existiert nicht mehr. Bitte „Aktualisieren“ klicken.",
+        "This inventory no longer exists.",
+        "Dieses Inventar existiert nicht mehr.",
     ),
     (" entries.", " Einträge."),
     (

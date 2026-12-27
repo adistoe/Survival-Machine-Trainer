@@ -54,7 +54,6 @@ pub mod id {
     pub const CATALOG_SEARCH: u16 = 116;
     pub const ADD: u16 = 117;
     pub const FIND: u16 = 118;
-    pub const REFRESH: u16 = 119;
 
     pub const CLEAR_INVENTORY_SEARCH: u16 = 130;
     pub const CLEAR_ITEM_SEARCH: u16 = 131;
@@ -82,7 +81,6 @@ pub struct TitleBar {
     pub version: Window,
     pub language_label: Window,
     pub language: Combo,
-    pub refresh: Window,
     pub diagnostics: Window,
     pub reload: Window,
 }
@@ -386,7 +384,6 @@ impl Builder<'_> {
             version,
             language_label,
             language,
-            refresh: button("Refresh", id::REFRESH),
             diagnostics: button("Diagnostics", id::DIAGNOSTICS),
             reload: button("Reload", id::RELOAD),
         }

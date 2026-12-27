@@ -139,7 +139,7 @@ fn repair_item(item: Obj, definition: Obj) -> Result<bool> {
 /// Repairs an entry of the collection, or all of them.
 pub fn repair(collection: Obj, stack: Option<Obj>) -> String {
     if !exists(collection) {
-        return t("This inventory no longer exists. Please click “Refresh”.").to_owned();
+        return t("This inventory no longer exists.").to_owned();
     }
     let (mut candidates, mut repaired) = (0, 0);
     let mut problem = None;

@@ -16,7 +16,7 @@ use crate::log;
 use crate::sync::Shared;
 use crate::unity::{Arg, Class, Obj, Result, classes, scene_objects};
 
-const INVENTORY_GONE: &str = "This inventory no longer exists. Please click “Refresh”.";
+const INVENTORY_GONE: &str = "This inventory no longer exists.";
 const ENTRY_GONE: &str = "Entry no longer exists. The list was reloaded.";
 
 /// A section of an inventory.
@@ -280,7 +280,7 @@ impl State {
             log!("{count} collections ({with_role} with role), {types} item definitions");
         }
         let message = if collections.is_empty() {
-            t("No inventories found. Load a save first, then click “Refresh”.").to_owned()
+            t("No inventories found. Load a save first.").to_owned()
         } else {
             let (and, end) = (
                 t(" inventories/storages and "),

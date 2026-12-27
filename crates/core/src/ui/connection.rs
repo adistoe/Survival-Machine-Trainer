@@ -57,7 +57,6 @@ impl Ui {
         let controls = &self.controls;
         let (inventories, world) = (&controls.inventories, &controls.world);
         let buttons = [
-            controls.title.refresh,
             inventories.set_amount,
             inventories.delete,
             inventories.repair,

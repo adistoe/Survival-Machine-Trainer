@@ -87,9 +87,9 @@ mod tests {
     #[test]
     fn selection() {
         let _lock = LanguageLock::new();
-        assert_eq!(t("Refresh"), "Refresh");
+        assert_eq!(t("Reload"), "Reload");
         set_german(true);
-        assert_eq!(t("Refresh"), "Aktualisieren");
+        assert_eq!(t("Reload"), "Neu laden");
         assert_eq!(t("not translated"), "not translated");
     }
 }
