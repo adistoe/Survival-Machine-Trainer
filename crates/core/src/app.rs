@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use trainer_common::loader_api::LoaderApi;
 use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::Foundation::SYSTEMTIME;
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 
 pub const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
@@ -83,6 +84,13 @@ pub fn request_reload() {
     }
 }
 
+pub fn local_time() -> SYSTEMTIME {
+    let mut time = SYSTEMTIME::default();
+    // SAFETY: Fills the given structure.
+    unsafe { GetLocalTime(&mut time) };
+    time
+}
+
 /// Appends a line to `SMTrainer.log`, see the macro `log!`.
 pub fn write_log(text: fmt::Arguments<'_>) {
     let file = LOG_FILE
@@ -91,12 +99,10 @@ pub fn write_log(text: fmt::Arguments<'_>) {
     let Some(mut file) = file else {
         return;
     };
-    let mut t = Default::default();
-    // SAFETY: Fills the given structure.
-    unsafe { GetLocalTime(&mut t) };
+    let t = local_time();
     let line = format!(
-        "[{:02}:{:02}:{:02}] {text}\r\n",
-        t.wHour, t.wMinute, t.wSecond
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02} {text}\r\n",
+        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
     );
     // Without a log the mod still works.
     let _ = file.write_all(line.as_bytes());
