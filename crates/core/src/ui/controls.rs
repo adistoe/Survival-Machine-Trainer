@@ -24,7 +24,7 @@ use super::actions::key;
 use super::drawing::on_button;
 use super::layout::Section;
 use super::options::{Kind, OPTIONS, OptionInfo, number_text};
-use super::skin::{on_combo, on_field, on_list, on_switch, on_text};
+use super::skin::{on_combo, on_field, on_list, on_switch, on_text, on_titles};
 use super::table::{Content, Table};
 use super::theme::{self, Theme};
 use crate::app::VERSION;
@@ -397,6 +397,7 @@ impl Builder<'_> {
 
     fn table(&mut self, content: Content) -> Table {
         let list = self.list(LVS_SHOWSELALWAYS, 0, id::TABLE);
+        subclass(list.header(), on_titles);
         Table::new(content, list, self.settings)
     }
 

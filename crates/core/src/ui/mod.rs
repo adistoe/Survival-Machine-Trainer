@@ -62,6 +62,8 @@ pub struct Ui {
     pub controls: Controls,
     /// The button under the mouse
     pub hot: Cell<Option<Window>>,
+    /// The column whose title was last under the mouse
+    pub hot_title: Cell<Option<usize>>,
     pub layout: Layout,
     pub connection: Connection,
     pub data: Data,

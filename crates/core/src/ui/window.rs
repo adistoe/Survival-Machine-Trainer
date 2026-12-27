@@ -330,6 +330,7 @@ impl Ui {
             bar,
             controls: Controls::create(content, bar, instance, &theme, &settings),
             hot: Cell::new(None),
+            hot_title: Cell::new(None),
             layout: Layout::load(&settings),
             connection: Default::default(),
             data: Default::default(),

@@ -345,6 +345,20 @@ impl Ui {
         canvas.fill(filled, &Object::brush(theme::BADGE));
     }
 
+    /// The column at this position.
+    fn title_at(&self, header: Window, x: i32) -> Option<usize> {
+        let tables = self.tables();
+        let list = tables
+            .iter()
+            .find(|table| table.list.header() == header)?
+            .list;
+        let mut right = 0;
+        (0..list.column_count()).find(|&column| {
+            right += list.column_width(column);
+            x < right
+        })
+    }
+
     /// The titles of the columns.
     fn draw_column_titles(&self, list: List, draw: &NMCUSTOMDRAW) -> LRESULT {
         let canvas = Canvas(draw.hdc);
@@ -352,8 +366,12 @@ impl Ui {
             CDDS_PREPAINT => CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT,
             CDDS_ITEMPREPAINT => {
                 let is_down = draw.uItemState & CDIS_SELECTED != 0;
+                let is_hot = self.hot.get() == Some(Window(draw.hdr.hwndFrom))
+                    && self.hot_title.get() == Some(draw.dwItemSpec);
                 let fill = Object::brush(if is_down {
                     theme::HEAD_DOWN
+                } else if is_hot {
+                    theme::ROW_HOT
                 } else {
                     theme::CARD
                 });
@@ -513,6 +531,27 @@ pub fn on_combo(message: Message) -> Option<LRESULT> {
         }
         _ => None,
     }
+}
+
+/// The messages of the column titles. Windows does not tell which one is under the mouse.
+pub fn on_titles(message: Message) -> Option<LRESULT> {
+    let header = message.window;
+    match message.id {
+        WM_MOUSEMOVE => {
+            let x = i32::from(message.lparam as i16);
+            with_ui(|ui| {
+                let title = ui.title_at(header, x);
+                if ui.hot_title.replace(title) != title {
+                    header.invalidate();
+                }
+            });
+            follow_mouse(message);
+        }
+        WM_MOUSELEAVE => follow_mouse(message),
+        WM_ERASEBKGND => return Some(1),
+        _ => {}
+    }
+    None
 }
 
 /// The messages of the tables. The titles of the columns report to their table.
