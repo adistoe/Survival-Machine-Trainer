@@ -3,12 +3,13 @@
 use std::ffi::c_void;
 use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::ptr::null;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicIsize, AtomicPtr, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicPtr, AtomicU8, Ordering};
+use std::sync::{Arc, Once};
 
 use trainer_common::handle::owned;
 use trainer_common::loader_api::MainFn;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WAIT_OBJECT_0, WPARAM};
+use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows_sys::Win32::System::Threading::{
     CreateEventW, INFINITE, SetEvent, WaitForSingleObject,
 };
@@ -16,6 +17,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, GWLP_WNDPROC, GetWindowLongPtrW, PostMessageW, SetWindowLongPtrW, WM_APP,
     WNDPROC,
 };
+use windows_sys::core::{s, w};
 
 const WM_TRAINER_RUN: u32 = WM_APP + 0x3A2;
 const RUN_MAGIC: WPARAM = 0x534D;
@@ -26,6 +28,8 @@ const CANCELLED: u8 = 2;
 
 static WINDOW: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 static ORIGINAL_PROC: AtomicIsize = AtomicIsize::new(0);
+static SHUTDOWN_WATCH: Once = Once::new();
+static HAS_SHUT_DOWN: AtomicBool = AtomicBool::new(false);
 
 /// One call, owned by the caller and by the message on its way.
 struct Request {
@@ -54,6 +58,26 @@ impl Request {
     }
 }
 
+unsafe extern "C" fn on_shutdown(_: *mut c_void) {
+    HAS_SHUT_DOWN.store(true, Ordering::Release);
+}
+
+/// Notices when the IL2CPP runtime shuts down. The game still handles messages afterwards, but any
+/// call into the runtime would crash it.
+fn watch_shutdown() {
+    type Install = unsafe extern "C" fn(*mut c_void, unsafe extern "C" fn(*mut c_void));
+    // SAFETY: The names are zero-terminated, the export has this signature, and this DLL is never
+    // unloaded.
+    unsafe {
+        let module = GetModuleHandleW(w!("GameAssembly.dll"));
+        if let Some(install) = GetProcAddress(module, s!("il2cpp_profiler_install")) {
+            let install =
+                std::mem::transmute::<unsafe extern "system" fn() -> isize, Install>(install);
+            install(std::ptr::null_mut(), on_shutdown);
+        }
+    }
+}
+
 unsafe extern "system" fn window_hook(
     window: HWND,
     message: u32,
@@ -63,7 +87,8 @@ unsafe extern "system" fn window_hook(
     if message == WM_TRAINER_RUN && wparam == RUN_MAGIC {
         // SAFETY: `run_on_main` has handed this reference to the message.
         let request = unsafe { Arc::from_raw(lparam as *const Request) };
-        if request.claim(STARTED) {
+        SHUTDOWN_WATCH.call_once(watch_shutdown);
+        if !HAS_SHUT_DOWN.load(Ordering::Acquire) && request.claim(STARTED) {
             // SAFETY: The caller waits until `done` is set, so its context is still valid.
             unsafe {
                 (request.function)(request.context);
@@ -100,6 +125,9 @@ pub unsafe extern "C" fn run_on_main(
     context: *mut c_void,
     timeout_ms: u32,
 ) -> bool {
+    if HAS_SHUT_DOWN.load(Ordering::Acquire) {
+        return false;
+    }
     // SAFETY: Creates an unnamed event.
     let Some(done) = (unsafe { owned(CreateEventW(null(), 1, 0, null())) }) else {
         return false;
