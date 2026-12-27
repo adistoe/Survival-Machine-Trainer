@@ -148,6 +148,15 @@ fn example() -> Example {
             (Id::Gear1, 2.0),
             (Id::Fuel, 50.0),
         ],
+        events: vec![
+            t("Save loaded.").to_owned(),
+            format!("{}: {}", t("God mode"), t("on")),
+            format!("{} 1.5", t("Jump height ×")),
+            format!("Steel Pickaxe: 1{}", t(" item(s) repaired.")),
+            format!("5{}", t(" zombies spawned. "))
+                .trim_end()
+                .to_owned(),
+        ],
         status: format!(
             "318{}564{}",
             t(" inventories/storages and "),

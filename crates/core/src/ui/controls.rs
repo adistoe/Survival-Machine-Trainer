@@ -7,8 +7,8 @@ use trainer_common::wide::wide;
 use windows_sys::Win32::Foundation::HINSTANCE;
 use windows_sys::Win32::System::SystemServices::{SS_ENDELLIPSIS, SS_LEFT, SS_NOPREFIX, SS_RIGHT};
 use windows_sys::Win32::UI::Controls::{
-    EM_SETLIMITTEXT, LVS_EX_DOUBLEBUFFER, LVS_EX_FULLROWSELECT, LVS_REPORT, LVS_SHOWSELALWAYS,
-    LVS_SINGLESEL, WC_LISTVIEWW,
+    EM_SETLIMITTEXT, LVS_EX_DOUBLEBUFFER, LVS_EX_FULLROWSELECT, LVS_EX_INFOTIP, LVS_EX_LABELTIP,
+    LVS_NOSORTHEADER, LVS_REPORT, LVS_SHOWSELALWAYS, LVS_SINGLESEL, WC_LISTVIEWW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     BS_AUTOCHECKBOX, BS_OWNERDRAW, CBS_DROPDOWNLIST, CreateWindowExW, ES_AUTOHSCROLL, ES_CENTER,
@@ -40,6 +40,8 @@ pub mod id {
     pub const RESET: u16 = 105;
     pub const SECTION_PLAYER: u16 = 106;
     pub const SECTION_WORLD: u16 = 107;
+    pub const SECTION_ACTIVITY: u16 = 108;
+    pub const ACTIVITY: u16 = 109;
 
     pub const INVENTORY_SEARCH: u16 = 110;
     pub const AMOUNT: u16 = 111;
@@ -177,6 +179,8 @@ pub struct Controls {
     pub world: WorldControls,
     pub player: PlayerControls,
     options: [OptionControls; Id::COUNT],
+    /// Time and text of the events
+    pub activity: List,
     /// The title rows of the sections
     pub heads: [Window; Section::ALL.len()],
     pub bar: StatusBar,
@@ -282,11 +286,26 @@ impl Builder<'_> {
         self.control(w!("EDIT"), text, style, WS_EX_CLIENTEDGE, id)
     }
 
-    fn table(&mut self, content: Content) -> Table {
-        let style = LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_TABSTOP;
-        let list = List(self.control(WC_LISTVIEWW, "", style, 0, id::TABLE));
+    fn list(&mut self, style: u32, ex_style: u32, id: u16) -> List {
+        let style = style | LVS_REPORT | LVS_SINGLESEL | WS_TABSTOP;
+        let list = List(self.control(WC_LISTVIEWW, "", style, 0, id));
         use_explorer_theme(list);
-        list.set_extended_style(LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
+        list.set_extended_style(ex_style | LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
+        list
+    }
+
+    fn activity(&mut self) -> List {
+        self.section = Some(Section::Activity);
+        let tips = LVS_EX_INFOTIP | LVS_EX_LABELTIP;
+        let list = self.list(LVS_NOSORTHEADER, tips, id::ACTIVITY);
+        for index in 0..2 {
+            list.insert_column(index, self.theme.scale(70));
+        }
+        list
+    }
+
+    fn table(&mut self, content: Content) -> Table {
+        let list = self.list(LVS_SHOWSELALWAYS, 0, id::TABLE);
         Table::new(content, list, self.settings)
     }
 
@@ -462,10 +481,12 @@ impl Controls {
         let world = b.world_controls();
         let player = b.player_controls();
         let options = std::array::from_fn(|index| b.option(&OPTIONS[index]));
+        let activity = b.activity();
         b.section = None;
         let heads = [
             b.button("Player and weapons", id::SECTION_PLAYER),
             b.button("Machine, zombies and time", id::SECTION_WORLD),
+            b.button("Activity", id::SECTION_ACTIVITY),
         ];
         Self {
             title,
@@ -474,6 +495,7 @@ impl Controls {
             world,
             player,
             options,
+            activity,
             heads,
             bar,
             groups: builder.groups,

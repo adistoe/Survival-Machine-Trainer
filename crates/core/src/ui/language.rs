@@ -57,6 +57,9 @@ impl Ui {
         for table in self.tables() {
             table.show_titles();
         }
+        for (index, title) in ["Time", "Event"].into_iter().enumerate() {
+            self.controls.activity.set_column_title(index, t(title));
+        }
         let names = ["As in game", "German", "English"];
         let selected = self.name_language() as usize;
         self.controls.title.language.fill(names.map(t), selected);

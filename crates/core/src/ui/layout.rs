@@ -10,9 +10,9 @@ use std::ptr::null_mut;
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::UI::Controls::SetScrollInfo;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    BeginDeferWindowPos, DeferWindowPos, EndDeferWindowPos, HDWP, SB_VERT, SCROLLINFO,
-    SET_WINDOW_POS_FLAGS, SIF_PAGE, SIF_POS, SIF_RANGE, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+    BeginDeferWindowPos, DeferWindowPos, EndDeferWindowPos, GetSystemMetrics, HDWP, SB_VERT,
+    SCROLLINFO, SET_WINDOW_POS_FLAGS, SIF_PAGE, SIF_POS, SIF_RANGE, SM_CXVSCROLL, SWP_HIDEWINDOW,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
 };
 
 use super::Ui;
@@ -27,10 +27,11 @@ use crate::win::{Combo, Window};
 pub enum Section {
     Player,
     World,
+    Activity,
 }
 
 impl Section {
-    pub const ALL: [Self; 2] = [Self::Player, Self::World];
+    pub const ALL: [Self; 3] = [Self::Player, Self::World, Self::Activity];
 
     /// Name in the settings
     fn key(self) -> String {
@@ -496,7 +497,7 @@ impl<'a> Arrangement<'a> {
         // Three numbers have to fit into the left half.
         let (label, most) = match section {
             Section::World => (self.s(114), 3),
-            Section::Player => (self.s(132), 5),
+            Section::Player | Section::Activity => (self.s(132), 5),
         };
         let (row, least) = if are_checks {
             (self.s(28), self.s(250))
@@ -626,6 +627,21 @@ impl<'a> Arrangement<'a> {
         self.time_and_weather(left, right.x)
     }
 
+    /// The list fills the card below its title.
+    fn activity_section(&self, y: i32) -> i32 {
+        let list = self.ui.controls.activity;
+        let (width, height) = (self.inner() - 2, self.s(150));
+        self.put(list.0, self.margin + 1, y, width, height);
+        if self.moves.is_some() {
+            // SAFETY: Has no requirements.
+            let scroll_bar = unsafe { GetSystemMetrics(SM_CXVSCROLL) };
+            let time = self.s(70);
+            list.set_column_width(0, time);
+            list.set_column_width(1, width - time - scroll_bar - self.s(2));
+        }
+        y + height
+    }
+
     fn section(&self, y: i32, section: Section, cards: &mut Vec<Card>) -> i32 {
         let head = self.s(48);
         let mut card = Card {
@@ -651,6 +667,7 @@ impl<'a> Arrangement<'a> {
                     width: self.inner() - 2 * self.padding,
                 }),
                 Section::World => self.world_section(y, &mut card),
+                Section::Activity => self.activity_section(card.rect.bottom + 1),
             };
             y += self.s(8);
             card.rect.bottom = y;

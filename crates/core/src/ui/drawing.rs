@@ -109,6 +109,9 @@ impl Ui {
             id::SECTION_WORLD => {
                 self.draw_section_head(canvas, item.rcItem, &text, Section::World, look);
             }
+            id::SECTION_ACTIVITY => {
+                self.draw_section_head(canvas, item.rcItem, &text, Section::Activity, look);
+            }
             id => {
                 let is_main = look != Look::Off && MAIN_ACTIONS.contains(&id);
                 self.draw_plain_button(canvas, item.rcItem, &text, is_main, is_hot, look);
@@ -121,6 +124,9 @@ impl Ui {
 
     /// Who can use the section and how many options are active.
     fn section_summary(&self, section: Section) -> String {
+        if section == Section::Activity {
+            return String::new();
+        }
         let values = self.active_values();
         let options = OPTIONS.iter().filter(|option| option.section == section);
         let count = options.filter(|option| values.is_on(option.id)).count();

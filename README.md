@@ -58,6 +58,7 @@ This is a fan project without any connection to the developer or publisher of th
 | Size | The window can be resized, on small screens the content scrolls |
 | Settings | Window, columns, sorting, language and all options are saved at once and kept for the next start |
 | Reset all options | Sets all options and the choice of zombies back to their default values |
+| Activity | Lists what the trainer has done, newest first |
 | Automatic refresh | Keeps the tables up to date while you play |
 | Reload | Loads a new version of the trainer without restarting the game |
 | Diagnostics | Writes a report about the relevant game classes, changes nothing in the game |
@@ -129,7 +130,7 @@ Your antivirus program may report the trainer, even if nothing is wrong with it 
 
 - Load a save first and wait a few seconds until the buttons are available.
 - Restart the game and the trainer.
-- The trainer writes `SMTrainer.log` to its folder. "Diagnostics" also creates `SMTrainer-Diagnostics.txt` there. Attach both files to an issue. They can contain player names, so check them first.
+- The trainer writes `SMTrainer.log` to its folder, including everything listed under "Activity". "Diagnostics" also creates `SMTrainer-Diagnostics.txt` there. Attach both files to an issue. They can contain player names, so check them first.
 
 ## Build
 
@@ -144,7 +145,7 @@ The EXE and both DLLs are in `target/release`.
 An example draws the window with invented inventories for the screenshot:
 
 ```powershell
-cargo run --example demo -- <existing folder> 1354 1092 en
+cargo run --example demo -- <existing folder> 1354 1310 en
 ```
 
 ### Tests and static analysis

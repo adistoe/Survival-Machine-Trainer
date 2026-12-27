@@ -48,14 +48,20 @@ impl Ui {
     /// Runs an action on the main thread of the game and shows its result.
     pub fn run_and_show(&self, seconds: u64, action: impl FnOnce() -> String + Send) {
         let result = run_on_main_within(Duration::from_secs(seconds), action);
-        self.status(result.as_deref().unwrap_or_else(|| t(NOT_RESPONDING)));
+        self.report(result.as_deref().unwrap_or_else(|| t(NOT_RESPONDING)));
     }
 
-    /// Like `run_and_show` for actions that change the items of the selected inventory.
-    fn change_items(&self, action: impl FnOnce() -> String + Send) {
+    /// Like `run_and_show` for actions that change the items of the selected inventory. The event
+    /// names the item, if there is one.
+    fn change_items(&self, item: Option<&str>, action: impl FnOnce() -> String + Send) {
         let result = run_on_main(action);
         self.reload_stacks(true);
-        self.status(result.as_deref().unwrap_or_else(|| t(NOT_RESPONDING)));
+        let text = result.as_deref().unwrap_or_else(|| t(NOT_RESPONDING));
+        self.status(text);
+        match item {
+            Some(item) => self.record(&format!("{item}: {text}")),
+            None => self.record(text),
+        }
     }
 
     pub fn delete_stack(&self) {
@@ -71,7 +77,7 @@ impl Ui {
             t("” from this inventory?")
         );
         if self.main.confirm(&question, t("Delete item")) {
-            self.change_items(|| inventories::delete(collection, stack.object));
+            self.change_items(Some(name), || inventories::delete(collection, stack.object));
         }
     }
 
@@ -85,12 +91,13 @@ impl Ui {
             self.status(t("Please enter a number between 0 and 1,000,000."));
             return;
         };
-        let stack = stack.object;
-        self.change_items(|| {
+        let name = inventories::shown_name(&stack.name, &stack.id);
+        let object = stack.object;
+        self.change_items(Some(name), || {
             if amount == 0 {
-                inventories::delete(collection, stack)
+                inventories::delete(collection, object)
             } else {
-                inventories::set_amount(collection, stack, amount)
+                inventories::set_amount(collection, object, amount)
             }
         });
     }
@@ -106,8 +113,11 @@ impl Ui {
             self.status(t("Please select an item."));
             return;
         }
-        let stack = stack.map(|stack| stack.object);
-        self.change_items(|| durability::repair(collection, stack));
+        let name = stack
+            .as_ref()
+            .map(|stack| inventories::shown_name(&stack.name, &stack.id));
+        let object = stack.as_ref().map(|stack| stack.object);
+        self.change_items(name, || durability::repair(collection, object));
     }
 
     pub fn add_item(&self) {
@@ -123,7 +133,7 @@ impl Ui {
             self.status(t("Please enter an amount between 1 and 1,000,000."));
             return;
         };
-        self.change_items(|| inventories::add(collection, definition, amount));
+        self.change_items(None, || inventories::add(collection, definition, amount));
     }
 
     /// Shows only inventories with the selected item type.
@@ -167,12 +177,16 @@ impl Ui {
             self.status(t("Please enter a number of zombies between 1 and 100."));
             return;
         };
+        self.stop_spawning();
         self.spawn_run.left.set(count);
         self.spawn_run.done.set(0);
     }
 
     pub fn stop_spawning(&self) {
-        self.spawn_run.left.set(0);
+        let done = self.spawn_run.done.get();
+        if self.spawn_run.left.replace(0) > 0 && done > 0 {
+            self.record(format!("{done}{}", t(" zombies spawned. ")).trim_end());
+        }
     }
 
     /// Spawns the next zombies.
@@ -207,7 +221,12 @@ impl Ui {
         if done > 0 || problem.is_none() {
             text = format!("{done}{}", t(" zombies spawned. "));
         }
-        self.status(&(text + &problem.unwrap_or_default()));
+        text += &problem.unwrap_or_default();
+        if left > 0 {
+            self.status(&text);
+        } else {
+            self.report(text.trim_end());
+        }
     }
 
     /// Resets the options and the choice of zombies; the window, its tables and the language stay as
@@ -224,6 +243,7 @@ impl Ui {
         }
         // The next update restores the values of the game.
         self.read_options();
+        self.know_options();
         let world = &self.controls.world;
         for (zombie, control) in zombies::TYPES.iter().zip(world.zombie_types) {
             control.set_checked(true);
@@ -236,7 +256,7 @@ impl Ui {
         world.middle.set_checked(false);
         self.settings.set_flag(key::TIME_MIDDLE, false);
         self.redraw_heads();
-        self.status(t("All options are back to their default values."));
+        self.report(t("All options are back to their default values."));
     }
 }
 

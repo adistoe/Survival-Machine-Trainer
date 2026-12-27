@@ -163,7 +163,7 @@ impl Ui {
     }
 
     fn use_save(&self) {
-        log!("Save loaded");
+        self.record(t("Save loaded."));
         self.set_link(Link::Ready);
         self.refresh();
     }
@@ -202,7 +202,7 @@ impl Ui {
         };
         self.connection.misses.set(misses);
         if misses >= MISSES {
-            log!("Save left");
+            self.record(t("Save left."));
             self.set_link(Link::NoSave);
             self.show_waiting();
         }

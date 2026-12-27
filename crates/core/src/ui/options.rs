@@ -253,13 +253,18 @@ impl Ui {
         }
     }
 
-    pub fn fill_weather(&self) {
+    /// The English names of the kinds of weather.
+    pub fn weather_names(&self) -> [&'static str; 4] {
         let blizzard = if self.options.guest.get().is_some() {
             "Always blizzard (host only)"
         } else {
             "Always blizzard"
         };
-        let names = ["As in game", "Always clear", "Always rain", blizzard];
+        ["As in game", "Always clear", "Always rain", blizzard]
+    }
+
+    pub fn fill_weather(&self) {
+        let names = self.weather_names();
         for (option, controls) in self.controls.options() {
             if matches!(option.kind, Kind::Weather) {
                 let combo = Combo(controls.field);

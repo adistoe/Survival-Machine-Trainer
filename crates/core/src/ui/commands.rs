@@ -58,6 +58,7 @@ impl Ui {
             id::RESET => self.reset_options(),
             id::SECTION_PLAYER => self.toggle_section(Section::Player),
             id::SECTION_WORLD => self.toggle_section(Section::World),
+            id::SECTION_ACTIVITY => self.toggle_section(Section::Activity),
             OK => self.on_enter(),
             CANCEL => self.on_escape(),
             _ => self.on_inventory_command(id, code),
@@ -139,6 +140,10 @@ impl Ui {
         }
         // At once, the game can end at any time.
         self.settings.set(option.key, number_text(chosen()));
+        // Not every digit that is typed
+        if code != EN_CHANGE {
+            self.record_option(option);
+        }
         self.redraw_heads();
     }
 

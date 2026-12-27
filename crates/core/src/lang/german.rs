@@ -310,6 +310,13 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Save found, reading the inventories …",
         "Spielstand gefunden, Inventare werden gelesen …",
     ),
+    ("Activity", "Aktivität"),
+    ("Time", "Zeit"),
+    ("Event", "Ereignis"),
+    ("on", "ein"),
+    ("off", "aus"),
+    ("Save loaded.", "Spielstand geladen."),
+    ("Save left.", "Spielstand verlassen."),
     ("Reloading editor …", "Editor wird neu geladen …"),
     ("Running diagnostics …", "Diagnose läuft …"),
     (

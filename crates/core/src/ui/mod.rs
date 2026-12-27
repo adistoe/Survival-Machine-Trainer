@@ -1,6 +1,7 @@
 //! The window.
 
 mod actions;
+mod activity;
 mod commands;
 mod connection;
 mod controls;
@@ -26,6 +27,7 @@ use crate::game::options::Id;
 use crate::settings::Settings;
 use crate::win::Window;
 use actions::SpawnRun;
+use activity::Activity;
 use connection::Connection;
 use controls::Controls;
 use inventories::Data;
@@ -42,6 +44,8 @@ pub struct Example {
     pub stacks: Vec<Stack>,
     pub definitions: Vec<Definition>,
     pub options: Vec<(Id, f64)>,
+    /// The oldest first
+    pub events: Vec<String>,
     pub status: String,
 }
 
@@ -61,6 +65,7 @@ pub struct Ui {
     pub connection: Connection,
     pub data: Data,
     pub options: OptionState,
+    pub activity: Activity,
     pub spawn_run: SpawnRun,
     /// The language of the texts in the window
     pub shows_german: Cell<bool>,

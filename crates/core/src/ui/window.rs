@@ -191,6 +191,7 @@ fn run(
     UI.set(Some(ui.clone()));
     ui.show_language();
     ui.read_options();
+    ui.know_options();
     ui.start_link();
     ui.arrange();
     if let Some(example) = example {
@@ -328,6 +329,7 @@ impl Ui {
             connection: Default::default(),
             data: Default::default(),
             options: Default::default(),
+            activity: Default::default(),
             spawn_run: Default::default(),
             shows_german: Cell::new(false),
             ticks: Cell::new(0),
@@ -359,6 +361,9 @@ impl Ui {
         }
         self.read_options();
         self.redraw_heads();
+        for event in &example.events {
+            self.record(event);
+        }
         self.status(&example.status);
     }
 
@@ -468,6 +473,11 @@ impl Ui {
     unsafe fn on_notify(&self, lparam: LPARAM) -> Option<LRESULT> {
         // SAFETY: Every notification starts with this structure.
         let header = unsafe { &*(lparam as *const NMHDR) };
+        if header.hwndFrom == self.controls.activity.0.0 {
+            // SAFETY: This notification has this structure.
+            return (header.code == NM_CUSTOMDRAW)
+                .then(|| color_row(unsafe { &mut *(lparam as *mut NMLVCUSTOMDRAW) }));
+        }
         let table = self
             .tables()
             .into_iter()
