@@ -1,0 +1,29 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "1.1.0"
+edition = "2024"
+rust-version = "1.90"
+publish = false
+
+[workspace.dependencies]
+trainer-common = { path = "crates/common" }
+windows-sys = "0.101.0"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "warn"
+missing_safety_doc = "warn"
+
+# A panic must not take the game down with it, so it unwinds to the next entry point.
+[profile.release]
+codegen-units = 1
+lto = true
+panic = "unwind"
+strip = true
