@@ -7,8 +7,10 @@ use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPAR
 use windows_sys::Win32::Graphics::Dwm::{
     DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
 };
-use windows_sys::Win32::Graphics::Gdi::{HFONT, InvalidateRect, RDW_ALLCHILDREN, RDW_ERASE};
-use windows_sys::Win32::Graphics::Gdi::{RDW_INVALIDATE, REDRAW_WINDOW_FLAGS, RedrawWindow};
+use windows_sys::Win32::Graphics::Gdi::{HFONT, InvalidateRect, RDW_ALLCHILDREN};
+use windows_sys::Win32::Graphics::Gdi::{
+    RDW_INVALIDATE, REDRAW_WINDOW_FLAGS, RedrawWindow, UpdateWindow,
+};
 use windows_sys::Win32::UI::Controls::{
     BST_CHECKED, BST_UNCHECKED, EM_GETCUEBANNER, EM_SETCUEBANNER,
 };
@@ -19,8 +21,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     BM_GETCHECK, BM_SETCHECK, DestroyWindow, GetClientRect, GetWindowRect, GetWindowTextLengthW,
     GetWindowTextW, IDYES, IsIconic, IsWindowVisible, IsZoomed, KillTimer, MB_ICONQUESTION,
     MB_YESNO, MESSAGEBOX_RESULT, MESSAGEBOX_STYLE, MessageBoxW, MoveWindow, PostMessageW,
-    SHOW_WINDOW_CMD, SendMessageW, SetForegroundWindow, SetTimer, SetWindowTextW, ShowWindow,
-    UISF_HIDEFOCUS, WM_GETFONT, WM_QUERYUISTATE, WM_SETFONT, WM_SETREDRAW,
+    SHOW_WINDOW_CMD, SW_INVALIDATE, SW_SCROLLCHILDREN, ScrollWindowEx, SendMessageW,
+    SetForegroundWindow, SetTimer, SetWindowTextW, ShowWindow, UISF_HIDEFOCUS, WM_GETFONT,
+    WM_QUERYUISTATE, WM_SETFONT, WM_SETREDRAW,
 };
 
 /// A handle of a window or control. The functions do nothing if the window is gone.
@@ -186,9 +189,20 @@ impl Window {
 
     /// Draws the window with all children again.
     pub fn redraw_all(self, flags: REDRAW_WINDOW_FLAGS) {
-        let flags = flags | RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN;
+        let flags = flags | RDW_INVALIDATE | RDW_ALLCHILDREN;
         // SAFETY: No region means the whole window.
         unsafe { RedrawWindow(self.0, null(), null_mut(), flags) };
+    }
+
+    /// Moves the content with all children and draws only what comes into view.
+    pub fn scroll_content(self, distance: i32) {
+        let flags = SW_SCROLLCHILDREN | SW_INVALIDATE;
+        // SAFETY: No rectangles mean the whole window.
+        unsafe {
+            let (none, region) = (null(), null_mut());
+            ScrollWindowEx(self.0, 0, distance, none, none, region, null_mut(), flags);
+            UpdateWindow(self.0);
+        }
     }
 
     /// Whether the focus should be visible, because the keyboard is used.

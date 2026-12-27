@@ -8,6 +8,7 @@ use std::cell::Cell;
 use std::ptr::null_mut;
 
 use windows_sys::Win32::Foundation::RECT;
+use windows_sys::Win32::Graphics::Gdi::{RDW_FRAME, RDW_UPDATENOW};
 use windows_sys::Win32::UI::Controls::SetScrollInfo;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     BeginDeferWindowPos, DeferWindowPos, EndDeferWindowPos, GetSystemMetrics, HDWP, SB_VERT,
@@ -783,6 +784,8 @@ impl Ui {
         if is_minimized || self.layout.is_arranging.replace(true) {
             return;
         }
+        // Everything moves at once at the end.
+        self.content.set_redraw(false);
         self.arrange_panels(window);
         let table_height = self.fit_content();
         for table in self.tables() {
@@ -801,7 +804,8 @@ impl Ui {
         for table in self.tables() {
             table.fit_columns(&self.theme);
         }
-        self.content.redraw_all(0);
+        self.content.set_redraw(true);
+        self.content.redraw_all(RDW_FRAME | RDW_UPDATENOW);
         self.layout.is_arranging.set(false);
     }
 
@@ -819,9 +823,28 @@ impl Ui {
     pub fn scroll_to(&self, position: i32) {
         let most = self.layout.content_height.get() - self.content.client_rect().bottom;
         let position = position.min(most).max(0);
-        if self.layout.scroll.replace(position) != position {
-            self.arrange();
+        let distance = self.layout.scroll.replace(position) - position;
+        if distance == 0 {
+            return;
         }
+        let info = SCROLLINFO {
+            cbSize: size_of::<SCROLLINFO>() as u32,
+            fMask: SIF_POS,
+            nPos: position,
+            ..Default::default()
+        };
+        // SAFETY: The structure is complete.
+        unsafe { SetScrollInfo(self.content.0, SB_VERT, &info, 1) };
+        self.layout.cards.update(|cards| {
+            for card in cards {
+                card.rect.top += distance;
+                card.rect.bottom += distance;
+                if let Some((_, end)) = &mut card.divider {
+                    *end += distance;
+                }
+            }
+        });
+        self.content.scroll_content(distance);
     }
 }
 
