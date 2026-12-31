@@ -1,7 +1,9 @@
 //! Colors, fonts and sizes, like the display of the game.
 
 use windows_sys::Win32::Foundation::COLORREF;
-use windows_sys::Win32::Graphics::Gdi::{FW_SEMIBOLD, GetDeviceCaps, LOGPIXELSY};
+use windows_sys::Win32::Graphics::Gdi::{
+    ANTIALIASED_QUALITY, FW_SEMIBOLD, GetDeviceCaps, LOGFONTW, LOGPIXELSY,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS, SystemParametersInfoW,
 };
@@ -9,8 +11,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use crate::win::gdi::{Object, WindowCanvas, rgb};
 
 const FONT: &str = "Trebuchet MS";
+const ICONS: &str = "Segoe MDL2 Assets";
 
 pub const BACKGROUND: COLORREF = rgb(18, 38, 43);
+pub const SIDEBAR: COLORREF = rgb(13, 29, 33);
 pub const CARD: COLORREF = rgb(26, 53, 59);
 /// Every second row of a table
 pub const ROW: COLORREF = rgb(30, 60, 67);
@@ -40,6 +44,13 @@ pub const BUTTON_OFF: COLORREF = rgb(33, 64, 71);
 /// Numbers and durability
 pub const BADGE: COLORREF = rgb(124, 195, 184);
 
+fn set_face(font: &mut LOGFONTW, name: &str) {
+    font.lfFaceName = [0; 32];
+    for (to, from) in font.lfFaceName.iter_mut().zip(name.encode_utf16()) {
+        *to = from;
+    }
+}
+
 pub struct Theme {
     dpi: i32,
     pub font: Object,
@@ -48,6 +59,9 @@ pub struct Theme {
     pub rows: Object,
     pub section: Object,
     pub title: Object,
+    /// Symbols of Windows
+    pub icons: Object,
+    pub sidebar: Object,
     pub background: Object,
     pub card: Object,
     pub head: Object,
@@ -74,10 +88,11 @@ impl Theme {
         }
         let mut normal = metrics.lfMessageFont;
         let rows = Object::font(&normal);
-        normal.lfFaceName = [0; 32];
-        for (to, from) in normal.lfFaceName.iter_mut().zip(FONT.encode_utf16()) {
-            *to = from;
-        }
+        let mut icons = normal;
+        set_face(&mut icons, ICONS);
+        icons.lfHeight = normal.lfHeight * 7 / 6;
+        icons.lfQuality = ANTIALIASED_QUALITY;
+        set_face(&mut normal, FONT);
         let mut font = normal;
         font.lfWeight = FW_SEMIBOLD as i32;
         let bold = Object::font(&font);
@@ -91,6 +106,8 @@ impl Theme {
             rows,
             section,
             title: Object::font(&font),
+            icons: Object::font(&icons),
+            sidebar: Object::brush(SIDEBAR),
             background: Object::brush(BACKGROUND),
             card: Object::brush(CARD),
             head: Object::brush(HEAD),

@@ -11,6 +11,7 @@ mod inventories;
 mod language;
 mod layout;
 mod options;
+mod pages;
 mod panel;
 mod skin;
 mod state;
@@ -36,6 +37,7 @@ use layout::Layout;
 use options::OptionState;
 use theme::Theme;
 
+const NAME: &str = "Survival Machine";
 const TITLE: &str = "Survival Machine Trainer";
 const NOT_RESPONDING: &str = "Game not responding.";
 
@@ -55,6 +57,8 @@ pub struct Ui {
     pub settings: Settings,
     pub theme: Theme,
     pub main: Window,
+    /// The sidebar
+    pub side: Window,
     /// Scrolls if the window is too small
     pub content: Window,
     /// The status bar at the bottom

@@ -36,6 +36,8 @@ impl Ui {
         let groups = &self.controls.groups;
         if groups.fields.contains(&control) {
             (theme::FIELD, &self.theme.field)
+        } else if groups.on_sidebar.contains(&control) {
+            (theme::SIDEBAR, &self.theme.sidebar)
         } else if groups.on_background.contains(&control) {
             (theme::BACKGROUND, &self.theme.background)
         } else if groups.on_head.contains(&control) {
@@ -51,38 +53,33 @@ impl Ui {
         screen.canvas.text_size(text)
     }
 
-    /// The width of a switch with its text.
-    pub fn switch_width(&self, switch: Window) -> i32 {
-        self.s(SWITCH + 10) + self.text_size(&switch.text()).cx
-    }
-
-    /// A check box as a switch.
+    /// A check box as a switch at the right, like the other controls of a row.
     fn draw_switch(&self, canvas: Canvas, switch: Window) {
         let rect = switch.client_rect();
         canvas.fill(rect, self.ground(switch).1);
         let is_off = !switch.is_enabled();
         let is_hot = self.hot.get() == Some(switch);
-        self.draw_track(canvas, rect, switch.is_checked(), is_hot, is_off);
+        let left = rect.right - self.s(SWITCH);
+        let track = RECT { left, ..rect };
+        self.draw_track(canvas, track, switch.is_checked(), is_hot, is_off);
         let _font = canvas.select(&self.theme.font);
         canvas.set_transparent();
         canvas.set_text_color(if is_off { theme::TEXT_OFF } else { theme::TEXT });
         let area = RECT {
-            left: self.s(SWITCH + 7),
+            right: left - self.s(8),
             ..rect
         };
-        canvas.text_in(area, &switch.text(), LINE_OF_TEXT | DT_LEFT);
+        let text = switch.text();
+        canvas.text_in(area, &text, LINE_OF_TEXT | DT_LEFT);
         if switch.shows_focus() {
-            canvas.focus_rect(RECT {
-                left: area.left - self.s(3),
-                ..rect
-            });
+            let end = area.right.min(canvas.text_size(&text).cx + self.s(3));
+            canvas.focus_rect(shrink(RECT { right: end, ..rect }, 0, self.s(3)));
         }
     }
 
     /// A label.
     fn draw_text(&self, canvas: Canvas, label: Window) {
         let groups = &self.controls.groups;
-        let title = &self.controls.title;
         let is_notice = label == self.controls.notice;
         let rect = label.client_rect();
         canvas.fill(
@@ -102,21 +99,16 @@ impl Ui {
         } else {
             theme::TEXT
         });
-        let side = if label == title.language_label {
-            DT_RIGHT
-        } else {
-            DT_LEFT
-        };
-        canvas.text_in(rect, &label.text(), LINE_OF_TEXT | side);
+        canvas.text_in(rect, &label.text(), LINE_OF_TEXT | DT_LEFT);
     }
 
     fn draw_track(&self, canvas: Canvas, rect: RECT, is_on: bool, is_hot: bool, is_off: bool) {
         let height = self.s(14);
         let top = (rect.bottom - height) / 2;
         let track = RECT {
-            left: 0,
+            left: rect.left,
             top,
-            right: self.s(SWITCH),
+            right: rect.right,
             bottom: top + height,
         };
         let (border, fill, knob) = match (is_on, is_off, is_hot) {

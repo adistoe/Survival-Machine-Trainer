@@ -65,7 +65,7 @@ const WM_CHECK_SELECTION: u32 = WM_APP + 0x3B1;
 const MAIN_CLASS: PCWSTR = w!("SMTrainerWnd");
 const PANEL_CLASS: PCWSTR = w!("SMTrainerPanel");
 
-const MIN_WIDTH: i32 = 840;
+const MIN_WIDTH: i32 = 720;
 const MIN_HEIGHT: i32 = 480;
 
 pub mod timer {
@@ -74,7 +74,9 @@ pub mod timer {
     pub const OPTIONS: usize = 3;
     /// The search for items waits until the player stops typing.
     pub const SEARCH: usize = 4;
-    pub const ALL: [usize; 4] = [AUTO, START, OPTIONS, SEARCH];
+    /// The events of minus and plus wait for more clicks.
+    pub const RECORD: usize = 5;
+    pub const ALL: [usize; 5] = [AUTO, START, OPTIONS, SEARCH, RECORD];
 }
 
 /// The main window, for other threads
@@ -321,14 +323,16 @@ impl Ui {
             )
         });
         main.set_title_colors(theme::BACKGROUND, theme::TEXT);
+        let side = create_panel(main, 0, instance);
         let content = create_panel(main, WS_VSCROLL, instance);
         use_dark_theme(content);
         let bar = create_panel(main, 0, instance);
         Self {
             main,
+            side,
             content,
             bar,
-            controls: Controls::create(content, bar, instance, &theme, &settings),
+            controls: Controls::create([side, content, bar], instance, &theme, &settings),
             hot: Cell::new(None),
             hot_title: Cell::new(None),
             layout: Layout::load(&settings),
@@ -448,6 +452,7 @@ impl Ui {
                 let _busy = self.busy();
                 self.search_inventories();
             }
+            timer::RECORD => self.record_steps(),
             timer::AUTO => {
                 self.follow_save();
                 if self.is_ready() {

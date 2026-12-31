@@ -4,7 +4,7 @@ An unofficial trainer for the game **Survival Machine**. It opens its own window
 
 This is a fan project without any connection to the developer or publisher of the game. Use it at your own risk and back up your save first.
 
-![Survival Machine Trainer](docs/screenshot.png)
+![The trainer window with the sidebar, the inventories and two more pages](docs/screenshot.png)
 
 ## Features
 
@@ -54,6 +54,7 @@ This is a fan project without any connection to the developer or publisher of th
 
 | Window | |
 | --- | --- |
+| Pages | A sidebar leads to one page per topic, and pages you use often can be pinned to stay open together |
 | Language | Shows the window and the item names in the language of the game, in German or in English |
 | Sorting | A click on a column title sorts the table, a second click reverses the order, a third one restores the usual order |
 | Size | The window can be resized, on small screens the content scrolls |
@@ -74,7 +75,7 @@ If the game runs in exclusive fullscreen, switch it to borderless window or use 
 
 **Starting the trainer first:** You can also open `SMTrainer.exe` before the game. The window then waits, and you can already choose options; the buttons that need the game are greyed out. When the game starts, the window closes for a moment and opens again in the same place. A few seconds after you have loaded a save, everything is available. In the main menu the trainer waits for a save again, and after you quit the game it waits for the next start.
 
-**Update without restarting the game:** Replace `SMTrainerCore.dll` with the new version, then click "Reload" or start `SMTrainer.exe` again. Only a new `SMTrainerLoader.dll` needs a game restart. To replace `SMTrainer.exe`, close the trainer window first, because the program keeps running in the background.
+**Update without restarting the game:** Replace `SMTrainerCore.dll` with the new version, then click "Reload" on the page "Settings" or start `SMTrainer.exe` again. Only a new `SMTrainerLoader.dll` needs a game restart. To replace `SMTrainer.exe`, close the trainer window first, because the program keeps running in the background.
 
 **Closing the window** ends the trainer. Start `SMTrainer.exe` to open it again, the game can keep running.
 
@@ -93,6 +94,23 @@ Your antivirus program may report the trainer, even if nothing is wrong with it 
 
 **Back up your save** before you use the trainer. Saves are usually located in `%USERPROFILE%\AppData\LocalLow\<Studio>\SurvivalMachine`. Changes become permanent the next time the game saves.
 
+**Pages:** The sidebar on the left leads to the pages:
+
+| Page | Content |
+| --- | --- |
+| Inventories | Inventories and storage, their items, and all items you can add |
+| Player | Health, movement, weapons and tools, blueprints |
+| Machine | Condition, speed, fuel and heaters |
+| Zombies | Kill, keep away or spawn zombies |
+| World | Time of day and weather |
+| Activity | What the trainer has done, a click on the status bar opens it too |
+| Settings | Language, "Reset all options", "Reload" and "Diagnostics" |
+
+- Click a page to open it instead of the last one.
+- Pin a page to keep it open next to others: Shift+click it, or click the pin at its right end. Do the same again to unpin it. The trainer remembers the pins.
+- A dot in the sidebar means that options on the page are active. The title of the page shows how many.
+- Rest the mouse on an ⓘ to read an explanation.
+
 **Change items:** Select an inventory on the left and an item in the middle, then use "Set amount" or "Delete". Enter in the amount field works as well.
 
 **Add items:** Select an inventory on the left, search for an item on the right, enter an amount and click "Add".
@@ -101,7 +119,7 @@ Your antivirus program may report the trainer, even if nothing is wrong with it 
 
 **Equipped items** (marked with "E" in the game) are in "Equippable Slots" and "GearCollection". Do not change their amounts there. Add items to "Default" and equip them in the game. Repairing them is fine.
 
-**Options** work only while the trainer is open. Closing it restores the values of the game, nothing of it is stored in the save. The next start switches the same options on again. The titles of the two sections show how many are active.
+**Options** work only while the trainer is open. Closing it restores the values of the game, nothing of it is stored in the save. The next start switches the same options on again. Type a number or change it with minus and plus.
 
 **Damage dealt** applies to weapons and tools. Effects like fire or poison keep their usual damage.
 
@@ -119,7 +137,7 @@ Your antivirus program may report the trainer, even if nothing is wrong with it 
 
 **Spawn zombies:** Switch on the types you want, enter a number from 1 to 100 and click "Spawn zombies". Each zombie gets one of these types at random, so switch on only one for a certain type. They appear 7 to 14 meters around you and are normal enemies of the game. Types that the game has not loaded are left out.
 
-**Time and weather:** Time only moves forward, so every switch to a new day counts as a day for the game. While the time is frozen, the other timers of the game go on. A blizzard is the real one of the game: it makes you freeze and covers parts of the machine with ice. Rain is only visible to you, not to other players.
+**Time and weather:** Time only moves forward, so every switch to a new day counts as a day for the game. "Start in the middle" jumps to the middle of the day, dusk or night instead of its beginning. While the time is frozen, the other timers of the game go on. A blizzard is the real one of the game: it makes you freeze and covers parts of the machine with ice. Rain is only visible to you, not to other players.
 
 **No new zombies:** Zombies that are already there disappear once they are no longer fighting. Zombies of quests still appear. Quests that need you to clear a place cannot be finished while this is on.
 
@@ -131,7 +149,7 @@ Your antivirus program may report the trainer, even if nothing is wrong with it 
 
 - Load a save first and wait a few seconds until the buttons are available.
 - Restart the game and the trainer.
-- The trainer writes `SMTrainer.log` to its folder, including everything listed under "Activity". "Diagnostics" also creates `SMTrainer-Diagnostics.txt` there. Attach both files to an issue. They can contain player names, so check them first.
+- The trainer writes `SMTrainer.log` to its folder, including everything listed under "Activity". "Diagnostics" on the page "Settings" also creates `SMTrainer-Diagnostics.txt` there. Attach both files to an issue. They can contain player names, so check them first.
 
 ## Build
 
@@ -146,8 +164,10 @@ The EXE and both DLLs are in `target/release`.
 An example draws the window with invented inventories for the screenshot:
 
 ```powershell
-cargo run --example demo -- <existing folder> 1354 900 en
+$env:PINNED = "13"; cargo run --example demo -- <existing folder> 1360 1085 en
 ```
+
+`PAGE` and `PINNED` choose the pages by their numbers, starting at 0.
 
 ### Tests and static analysis
 
@@ -180,7 +200,7 @@ cargo fmt --all
 | --- | --- |
 | `unity` | Access to the classes and objects of the game through IL2CPP |
 | `game` | Everything that reads or changes the game, one module per topic |
-| `ui` | The window: controls, tables, options, layout and drawing |
+| `ui` | The window: pages, controls, tables, options, layout and drawing |
 | `lang` | Translations |
 | `win` | Wrappers for windows, controls and drawing |
 

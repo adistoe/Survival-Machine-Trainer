@@ -72,7 +72,7 @@ impl Ui {
         for button in buttons.into_iter().chain(world.times) {
             self.enable(button, self.is_ready());
         }
-        for button in [controls.title.diagnostics, controls.title.reload] {
+        for button in [controls.settings.diagnostics, controls.settings.reload] {
             self.enable(button, is_in_game());
         }
     }

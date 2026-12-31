@@ -6,11 +6,13 @@ pub mod gdi;
 pub mod list;
 pub mod shapes;
 pub mod text;
+pub mod tooltip;
 pub mod window;
 
 pub use combo::Combo;
 pub use list::List;
 pub use text::compare_texts;
+pub use tooltip::Tooltip;
 pub use window::Window;
 
 #[cfg(test)]

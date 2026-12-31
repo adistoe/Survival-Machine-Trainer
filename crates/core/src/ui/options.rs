@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use super::Ui;
 use super::controls::OptionControls;
-use super::layout::Section;
+use super::pages::Section;
 use super::state::State;
 use crate::app::run_on_main_within;
 use crate::game::options::{self, Id, Values};
@@ -35,8 +35,27 @@ pub struct OptionInfo {
 }
 
 impl OptionInfo {
-    pub fn is_check(&self) -> bool {
-        matches!(self.kind, Kind::Check)
+    /// Whether the number multiplies a value of the game.
+    pub fn is_factor(&self) -> bool {
+        self.label.ends_with('×')
+    }
+
+    /// What minus and plus change.
+    fn step(&self) -> f64 {
+        match self.id {
+            Id::Gear1 | Id::Gear2 | Id::Gear3 => 0.1,
+            Id::Jumps | Id::DamageDealt | Id::Heat => 1.0,
+            Id::DamageTaken | Id::Fuel => 10.0,
+            _ => 0.5,
+        }
+    }
+
+    /// The value after a click on plus or minus.
+    pub fn stepped(&self, value: f64, is_up: bool) -> f64 {
+        let (min, max) = self.limits();
+        let step = if is_up { self.step() } else { -self.step() };
+        // Without the small errors that add up
+        (((value + step) * 100.0).round() / 100.0).clamp(min, max)
     }
 
     fn limits(&self) -> (f64, f64) {
@@ -98,25 +117,25 @@ const fn number(
 /// All options in the order of the window.
 #[rustfmt::skip]
 pub static OPTIONS: [OptionInfo; Id::COUNT] = {
-    use Section::{Player, World};
+    use Section::{Condition, Drive, Health, Movement, Nearby, Weapons, World};
     [
-        check(Id::God, Player, "GodMode", "God mode"),
-        check(Id::Invisible, Player, "Invisible", "Invisible to enemies"),
-        check(Id::NoWear, Player, "NoWear", "Tools and weapons do not wear out"),
-        check(Id::InstantReload, Player, "InstantReload", "Instant reload"),
-        check(Id::Stamina, Player, "Stamina", "Unlimited stamina"),
-        check(Id::Headshots, Player, "Headshots", "Kills count as headshots"),
-        number(Id::JumpHeight, Player, "JumpHeight", "Jump height ×", (1.0, 20.0), ""),
-        number(Id::Jumps, Player, "Jumps", "Jumps in a row", (1.0, 99.0), ""),
-        number(Id::Speed, Player, "MoveSpeed", "Movement speed ×", (1.0, 10.0), ""),
-        number(Id::Glide, Player, "GliderSpeed", "Glider speed ×", (1.0, 10.0), ""),
-        number(Id::DamageDealt, Player, "DamageDealt", "Damage dealt ×", (1.0, 1000.0), ""),
-        number(Id::DamageTaken, Player, "DamageTaken", "Damage taken", (0.0, 100.0), "%"),
-        number(Id::ReloadSpeed, Player, "ReloadSpeed", "Reload speed ×", (1.0, 20.0), ""),
-        check(Id::ProtectMachine, World, "ProtectMachine", "No damage from attacks"),
-        check(Id::NoMachineWear, World, "NoMachineWear", "Core components do not wear out"),
+        check(Id::God, Health, "GodMode", "God mode"),
+        check(Id::Invisible, Health, "Invisible", "Invisible to enemies"),
+        check(Id::NoWear, Weapons, "NoWear", "Tools and weapons do not wear out"),
+        check(Id::InstantReload, Weapons, "InstantReload", "Instant reload"),
+        check(Id::Stamina, Health, "Stamina", "Unlimited stamina"),
+        check(Id::Headshots, Weapons, "Headshots", "Kills count as headshots"),
+        number(Id::JumpHeight, Movement, "JumpHeight", "Jump height ×", (1.0, 20.0), ""),
+        number(Id::Jumps, Movement, "Jumps", "Jumps in a row", (1.0, 99.0), ""),
+        number(Id::Speed, Movement, "MoveSpeed", "Movement speed ×", (1.0, 10.0), ""),
+        number(Id::Glide, Movement, "GliderSpeed", "Glider speed ×", (1.0, 10.0), ""),
+        number(Id::DamageDealt, Weapons, "DamageDealt", "Damage dealt ×", (1.0, 1000.0), ""),
+        number(Id::DamageTaken, Health, "DamageTaken", "Damage taken", (0.0, 100.0), "%"),
+        number(Id::ReloadSpeed, Weapons, "ReloadSpeed", "Reload speed ×", (1.0, 20.0), ""),
+        check(Id::ProtectMachine, Condition, "ProtectMachine", "No damage from attacks"),
+        check(Id::NoMachineWear, Condition, "NoMachineWear", "Core components do not wear out"),
         check(Id::FreezeTime, World, "FreezeTime", "Freeze time"),
-        check(Id::Calm, World, "NoNewZombies", "No new zombies"),
+        check(Id::Calm, Nearby, "NoNewZombies", "No new zombies"),
         OptionInfo {
             id: Id::Weather,
             section: World,
@@ -124,11 +143,11 @@ pub static OPTIONS: [OptionInfo; Id::COUNT] = {
             label: "Weather:",
             kind: Kind::Weather,
         },
-        number(Id::Gear1, World, "MachineSpeed1", "Gear 1 speed ×", (0.1, 5.0), ""),
-        number(Id::Gear2, World, "MachineSpeed2", "Gear 2 speed ×", (0.1, 5.0), ""),
-        number(Id::Gear3, World, "MachineSpeed3", "Gear 3 speed ×", (0.1, 5.0), ""),
-        number(Id::Fuel, World, "FuelConsumption", "Fuel consumption", (0.0, 100.0), "%"),
-        number(Id::Heat, World, "HeaterRadius", "Heater radius ×", (1.0, 50.0), ""),
+        number(Id::Gear1, Drive, "MachineSpeed1", "Gear 1 speed ×", (0.1, 5.0), ""),
+        number(Id::Gear2, Drive, "MachineSpeed2", "Gear 2 speed ×", (0.1, 5.0), ""),
+        number(Id::Gear3, Drive, "MachineSpeed3", "Gear 3 speed ×", (0.1, 5.0), ""),
+        number(Id::Fuel, Drive, "FuelConsumption", "Fuel consumption", (0.0, 100.0), "%"),
+        number(Id::Heat, Drive, "HeaterRadius", "Heater radius ×", (1.0, 50.0), ""),
     ]
 };
 
@@ -275,8 +294,8 @@ impl Ui {
 
     /// Draws everything again that shows a summary.
     pub fn redraw_heads(&self) {
-        for head in self.controls.heads {
-            head.invalidate();
+        for control in self.controls.heads.iter().chain(&self.controls.title.nav) {
+            control.invalidate();
         }
     }
 }
@@ -317,6 +336,17 @@ mod tests {
         assert_eq!(entered(Id::DamageTaken, ""), 100.0);
         assert_eq!(entered(Id::DamageTaken, "abc"), 100.0);
         assert_eq!(entered(Id::DamageTaken, "0"), 0.0);
+    }
+
+    #[test]
+    fn minus_and_plus() {
+        let stepped = |id, value, is_up| option(id).stepped(value, is_up);
+        assert_eq!(stepped(Id::Speed, 1.0, true), 1.5);
+        assert_eq!(stepped(Id::Speed, 1.0, false), 1.0);
+        assert_eq!(stepped(Id::Gear1, 0.2, true), 0.3);
+        assert_eq!(stepped(Id::Gear1, 5.0, true), 5.0);
+        assert_eq!(stepped(Id::Fuel, 5.0, false), 0.0);
+        assert_eq!(stepped(Id::Jumps, 2.0, true), 3.0);
     }
 
     #[test]

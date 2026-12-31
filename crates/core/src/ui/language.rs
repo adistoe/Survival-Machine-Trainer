@@ -47,7 +47,8 @@ impl Ui {
     pub fn show_language(&self) {
         self.shows_german.set(is_german());
         for (control, text) in &self.controls.groups.translated {
-            control.set_text(t(text));
+            // In a row, the name and the sign for a factor are apart.
+            control.set_text(t(text).trim_end_matches([':', '×', ' ']));
         }
         let inventories = &self.controls.inventories;
         for search in [inventories.inventory_search, inventories.item_search] {
@@ -64,7 +65,7 @@ impl Ui {
         }
         let names = ["As in game", "German", "English"];
         let selected = self.name_language() as usize;
-        self.controls.title.language.fill(names.map(t), selected);
+        self.controls.settings.language.fill(names.map(t), selected);
         self.fill_weather();
         self.show_items_of();
         // The width of some controls depends on their text.
@@ -73,7 +74,7 @@ impl Ui {
 
     /// The player has chosen a language.
     pub fn choose_language(&self) {
-        let index = self.controls.title.language.selected().unwrap_or(0);
+        let index = self.controls.settings.language.selected().unwrap_or(0);
         self.settings.set(NAMES, index);
         if self.is_ready() {
             self.reload_names();

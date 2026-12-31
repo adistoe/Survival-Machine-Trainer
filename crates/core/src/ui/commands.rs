@@ -1,14 +1,16 @@
 //! What happens when a control of the window is used.
 
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_SHIFT};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    BN_CLICKED, CBN_SELCHANGE, EN_CHANGE, EN_KILLFOCUS, IDCANCEL, IDOK,
+    BN_CLICKED, CBN_SELCHANGE, EN_CHANGE, EN_KILLFOCUS, IDCANCEL, IDOK, STN_CLICKED,
 };
 
 use super::Ui;
 use super::actions::key;
 use super::controls::{OptionControls, id};
-use super::layout::Section;
 use super::options::{Kind, OptionInfo, number_text};
+use super::pages::Page;
+use super::window::timer;
 use crate::app::request_reload;
 use crate::game::options::Id;
 use crate::game::time_of_day::{self, Part};
@@ -33,6 +35,16 @@ impl Ui {
             self.on_option(option, controls, code);
             return;
         }
+        if self.on_step(id) {
+            return;
+        }
+        let page = id
+            .checked_sub(id::PAGE)
+            .and_then(|index| Page::ALL.get(usize::from(index)));
+        if let Some(&page) = page {
+            self.on_page(page);
+            return;
+        }
         let zombie = id
             .checked_sub(id::ZOMBIE)
             .and_then(|index| zombies::TYPES.get(usize::from(index)));
@@ -55,9 +67,10 @@ impl Ui {
             }
             id::LANGUAGE if code == CBN_SELCHANGE => self.choose_language(),
             id::RESET => self.reset_options(),
-            id::SECTION_PLAYER => self.toggle_section(Section::Player),
-            id::SECTION_WORLD => self.toggle_section(Section::World),
-            id::SECTION_ACTIVITY => self.toggle_section(Section::Activity),
+            id::STATUS if code == STN_CLICKED => {
+                self.controls.title.nav[Page::Activity as usize].focus();
+                self.open_page(Page::Activity);
+            }
             OK => self.on_enter(),
             CANCEL => self.on_escape(),
             _ => self.on_inventory_command(id, code),
@@ -92,7 +105,7 @@ impl Ui {
         }
     }
 
-    /// The two sections, without their options.
+    /// The other pages, without their options.
     fn on_section_command(&self, id: u16, code: u32) {
         let middle = self.controls.world.middle;
         match id {
@@ -117,6 +130,77 @@ impl Ui {
                     .set_flag(key::TIME_MIDDLE, middle.is_checked());
             }
             _ => {}
+        }
+    }
+
+    /// A click on a page opens it. With Shift or on the pin, it stays open next to others.
+    fn on_page(&self, page: Page) {
+        // SAFETY: Has no requirements.
+        let is_shift_down = unsafe { GetKeyState(VK_SHIFT.into()) < 0 };
+        if self.layout.on_pin.take() || is_shift_down {
+            self.toggle_pin(page);
+        } else {
+            self.open_page(page);
+        }
+    }
+
+    /// Shows the page instead of the last one. Pinned pages stay.
+    fn open_page(&self, page: Page) {
+        if self.layout.page.replace(page) != page {
+            self.settings.set("Page", page as usize);
+            self.arrange();
+            self.redraw_heads();
+        }
+        self.scroll_to_page(page);
+    }
+
+    fn toggle_pin(&self, page: Page) {
+        let is_pinned = !self.layout.is_pinned(page);
+        self.layout.pinned[page as usize].set(is_pinned);
+        self.settings.set_flag(&page.key(), is_pinned);
+        self.arrange();
+        self.redraw_heads();
+    }
+
+    /// Minus and plus of the number fields. Returns false for other controls.
+    fn on_step(&self, id: u16) -> bool {
+        if let Some(index @ 0..=1) = id.checked_sub(id::SPAWN_STEP) {
+            let count = self.spawn_count().unwrap_or(zombies::DEFAULT_SPAWN);
+            let count = if index == 1 { count + 1 } else { count - 1 };
+            let count = count.clamp(1, zombies::MAX_SPAWN);
+            // The field stores its number itself.
+            self.controls.world.spawn_count.set_text(&count.to_string());
+            return true;
+        }
+        let steps = [id::STEP, id::STEP + 1];
+        let found = self.controls.options().find_map(|(option, controls)| {
+            let is_up = steps
+                .iter()
+                .position(|step| step + 2 * option.id as u16 == id)?;
+            Some((option, controls, is_up == 1))
+        });
+        let Some((option, controls, is_up)) = found else {
+            return false;
+        };
+        /// Several clicks become one event.
+        const PAUSE: u32 = 1000;
+        let value = option.stepped(self.option_value(option, controls), is_up);
+        self.show_option(option, controls, value);
+        self.read_options();
+        self.settings.set(option.key, number_text(value));
+        self.main.start_timer(timer::RECORD, PAUSE);
+        self.redraw_heads();
+        true
+    }
+
+    /// Adds the events of the number fields that were changed with minus and plus.
+    pub fn record_steps(&self) {
+        self.main.stop_timer(timer::RECORD);
+        for (option, controls) in self.controls.options() {
+            // What is being typed follows later.
+            if !controls.field.has_focus() {
+                self.record_option(option);
+            }
         }
     }
 

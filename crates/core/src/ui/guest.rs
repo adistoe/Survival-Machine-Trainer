@@ -17,12 +17,13 @@ impl Ui {
         }
         let world = &self.controls.world;
         let mut host_only: Vec<Window> = vec![
-            world.time_label,
+            world.time.label,
             world.middle,
-            world.spawn_label,
+            world.spawn_row.label,
             world.spawn_count,
         ];
         host_only.extend(world.zombie_types);
+        host_only.extend(world.spawn_steps);
         let mut buttons = vec![self.controls.player.blueprints, world.spawn];
         buttons.extend(world.times);
         let potions = guest.unwrap_or_default();

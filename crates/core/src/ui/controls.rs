@@ -7,7 +7,7 @@ use std::ptr::null;
 use trainer_common::wide::wide;
 use windows_sys::Win32::Foundation::HINSTANCE;
 use windows_sys::Win32::System::SystemServices::{
-    SS_ENDELLIPSIS, SS_LEFT, SS_NOPREFIX, SS_OWNERDRAW, SS_RIGHT,
+    SS_ENDELLIPSIS, SS_LEFT, SS_NOPREFIX, SS_NOTIFY, SS_OWNERDRAW,
 };
 use windows_sys::Win32::UI::Controls::{
     EM_SETLIMITTEXT, EM_SETMARGINS, LVS_EX_DOUBLEBUFFER, LVS_EX_FULLROWSELECT, LVS_EX_INFOTIP,
@@ -21,9 +21,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use windows_sys::core::{PCWSTR, w};
 
 use super::actions::key;
-use super::drawing::on_button;
-use super::layout::Section;
+use super::drawing::{on_button, on_status};
 use super::options::{Kind, OPTIONS, OptionInfo, number_text};
+use super::pages::{Page, Section};
 use super::skin::{on_combo, on_field, on_list, on_switch, on_text, on_titles};
 use super::table::{Content, Table};
 use super::theme::{self, Theme};
@@ -32,8 +32,7 @@ use crate::game::options::Id;
 use crate::game::zombies::{DEFAULT_SPAWN, MAX_SPAWN, TYPES};
 use crate::settings::Settings;
 use crate::win::common_controls::{subclass, use_dark_theme};
-use crate::win::gdi::Object;
-use crate::win::{Combo, List, Window};
+use crate::win::{Combo, List, Tooltip, Window};
 
 pub mod id {
     pub const NONE: u16 = 0;
@@ -43,9 +42,8 @@ pub mod id {
     pub const RELOAD: u16 = 103;
     pub const LANGUAGE: u16 = 104;
     pub const RESET: u16 = 105;
-    pub const SECTION_PLAYER: u16 = 106;
-    pub const SECTION_WORLD: u16 = 107;
-    pub const SECTION_ACTIVITY: u16 = 108;
+    /// The text in the status bar
+    pub const STATUS: u16 = 106;
     pub const ACTIVITY: u16 = 109;
 
     pub const INVENTORY_SEARCH: u16 = 110;
@@ -77,15 +75,41 @@ pub mod id {
     pub const ZOMBIE: u16 = 150;
     /// One for each option
     pub const OPTION: u16 = 200;
+    /// Minus and plus of each option
+    pub const STEP: u16 = 300;
+    /// Minus and plus of the number of zombies
+    pub const SPAWN_STEP: u16 = 390;
+    /// One for each page
+    pub const PAGE: u16 = 400;
 }
 
+/// The sidebar.
 pub struct TitleBar {
     pub title: Window,
     pub version: Window,
-    pub language_label: Window,
+    /// One button for each page
+    pub nav: [Window; Page::COUNT],
+    /// Explain the pins
+    pub nav_tips: [Tooltip; Page::COUNT],
+}
+
+/// The left part of a row in a card.
+pub struct Row {
+    pub label: Window,
+    /// An icon with an explanation
+    pub hint: Option<Window>,
+}
+
+/// The page "Settings".
+pub struct SettingsControls {
+    pub language_row: Row,
     pub language: Combo,
-    pub diagnostics: Window,
+    pub reset_row: Row,
+    pub reset: Window,
+    pub reload_row: Row,
     pub reload: Window,
+    pub diagnostics_row: Row,
+    pub diagnostics: Window,
 }
 
 /// A search field with a cross that clears it.
@@ -152,27 +176,27 @@ impl InventoryControls {
     }
 }
 
-/// The section "Player and weapons" without its options.
+/// The page "Player" without its options.
 pub struct PlayerControls {
+    pub teleport_row: Row,
     pub teleport: Window,
-    pub teleport_hint: Window,
+    pub blueprints_row: Row,
     pub blueprints: Window,
-    pub blueprints_hint: Window,
 }
 
-/// The section "Machine, zombies and time" without its options.
+/// The pages "Machine", "Zombies" and "World" without their options.
 pub struct WorldControls {
-    pub machine_title: Window,
-    pub machine_hint: Window,
+    pub machine_row: Row,
     pub machine: Window,
-    pub zombies_title: Window,
-    pub zombies_hint: Window,
+    pub kill_row: Row,
     pub kill_all: Window,
     pub zombie_types: [Window; TYPES.len()],
-    pub spawn_label: Window,
+    pub spawn_row: Row,
     pub spawn_count: Window,
+    /// Minus and plus
+    pub spawn_steps: [Window; 2],
     pub spawn: Window,
-    pub time_label: Window,
+    pub time: Row,
     /// Day, dusk and night
     pub times: [Window; 3],
     /// To the middle of the part of the day
@@ -180,16 +204,21 @@ pub struct WorldControls {
 }
 
 pub struct OptionControls {
-    pub label: Option<Window>,
+    /// `None` for switches, which show their name themselves
+    pub row: Option<Row>,
     pub field: Window,
     pub unit: Option<Window>,
+    /// Minus and plus
+    pub steps: Option<[Window; 2]>,
 }
 
 impl OptionControls {
     pub fn all(&self) -> impl Iterator<Item = Window> {
-        [Some(self.field), self.label, self.unit]
+        let label = self.row.as_ref().map(|row| row.label);
+        [Some(self.field), label, self.unit]
             .into_iter()
             .flatten()
+            .chain(self.steps.into_iter().flatten())
     }
 
     pub fn show(&self, option: &OptionInfo, value: f64) {
@@ -203,14 +232,15 @@ impl OptionControls {
 
 pub struct StatusBar {
     pub status: Window,
-    pub reset: Window,
+    pub tip: Tooltip,
 }
 
 /// Controls that are treated alike.
 #[derive(Default)]
 pub struct Groups {
-    /// On the background of the window
+    /// On the background of the content
     pub on_background: BTreeSet<Window>,
+    pub on_sidebar: BTreeSet<Window>,
     /// On the title row of a card
     pub on_head: BTreeSet<Window>,
     /// Input fields and what lies on them
@@ -220,8 +250,10 @@ pub struct Groups {
     pub muted: BTreeSet<Window>,
     /// The English texts
     pub translated: Vec<(Window, &'static str)>,
+    /// The icons with their explanations
+    pub hints: Vec<(Window, Tooltip)>,
     /// The content of each section
-    pub sections: [Vec<Window>; Section::ALL.len()],
+    pub sections: [Vec<Window>; Section::COUNT],
 }
 
 pub struct Controls {
@@ -234,8 +266,11 @@ pub struct Controls {
     options: [OptionControls; Id::COUNT],
     /// Time and text of the events
     pub activity: List,
-    /// The title rows of the sections
-    pub heads: [Window; Section::ALL.len()],
+    /// The titles of the pages
+    pub heads: [Window; Page::COUNT],
+    /// The titles above the cards
+    pub titles: [Option<Window>; Section::COUNT],
+    pub settings: SettingsControls,
     pub bar: StatusBar,
     pub groups: Groups,
 }
@@ -307,16 +342,28 @@ impl Builder<'_> {
         self.translated(label, text)
     }
 
-    fn heading(&mut self, text: &'static str, font: &Object) -> Window {
-        let label = self.label(text);
-        label.set_font(font.as_font());
-        label
+    /// The title above the card of a section.
+    fn section_title(&mut self, section: Section) -> Option<Window> {
+        let text = section.title();
+        if text.is_empty() {
+            return None;
+        }
+        self.section = Some(section);
+        let title = self.label(text);
+        self.muted(title);
+        Some(self.on_background(title))
+    }
+
+    /// Something that its parent draws.
+    fn drawn(&mut self, text: &'static str, style: u32) -> Window {
+        let control = self.control(w!("STATIC"), "", SS_OWNERDRAW | style, 0, id::NONE);
+        self.translated(control, text)
     }
 
     /// The title of a table.
     fn card_title(&mut self, text: &'static str) -> Window {
-        let theme = self.theme;
-        let title = self.heading(text, &theme.section);
+        let title = self.label(text);
+        title.set_font(self.theme.section.as_font());
         self.on_head(title)
     }
 
@@ -325,16 +372,46 @@ impl Builder<'_> {
         label
     }
 
-    fn hint(&mut self, text: &'static str) -> Window {
-        let label = self.label(text);
-        self.muted(label)
+    fn row(&mut self, text: &'static str) -> Row {
+        Row {
+            label: self.label(text),
+            hint: None,
+        }
+    }
+
+    /// A row with an icon that shows an explanation when the mouse rests on it.
+    fn row_with_hint(&mut self, text: &'static str, hint: &'static str) -> Row {
+        let row = self.row(text);
+        // Without this style, the mouse would not reach it.
+        let icon = self.drawn(hint, SS_NOTIFY);
+        let tip = Tooltip::wrapped(icon, self.instance, self.theme.scale(360));
+        self.groups.hints.push((icon, tip));
+        Row {
+            hint: Some(icon),
+            ..row
+        }
+    }
+
+    /// A button whose text is not translated.
+    fn plain_button(&mut self, text: &str, id: u16) -> Window {
+        let style = BS_OWNERDRAW as u32 | WS_TABSTOP;
+        let button = self.control(w!("BUTTON"), text, style, 0, id);
+        subclass(button, on_button);
+        button
     }
 
     fn button(&mut self, text: &'static str, id: u16) -> Window {
-        let style = BS_OWNERDRAW as u32 | WS_TABSTOP;
-        let button = self.control(w!("BUTTON"), "", style, 0, id);
-        subclass(button, on_button);
+        let button = self.plain_button("", id);
         self.translated(button, text)
+    }
+
+    /// Minus and plus for a number field. Tab skips them, because the number can be typed.
+    fn steps(&mut self, id: u16) -> [Window; 2] {
+        [("−", id), ("+", id + 1)].map(|(text, id)| {
+            let button = self.control(w!("BUTTON"), text, BS_OWNERDRAW as u32, 0, id);
+            subclass(button, on_button);
+            button
+        })
     }
 
     /// A check box, drawn as a switch.
@@ -401,32 +478,39 @@ impl Builder<'_> {
         Table::new(content, list, self.settings)
     }
 
-    fn title_bar(&mut self) -> TitleBar {
-        let title = self.control(w!("STATIC"), super::TITLE, SS_OWNERDRAW, 0, id::NONE);
-        self.on_background(title);
-        let version = self.text(&format!("Survival Machine · {VERSION}"));
+    fn title_bar(&mut self, side: Window) -> TitleBar {
+        let content = std::mem::replace(&mut self.parent, side);
+        let title = self.control(w!("STATIC"), super::NAME, SS_OWNERDRAW, 0, id::NONE);
+        let version = self.text(&format!("Trainer {VERSION}"));
         self.muted(version);
-        self.on_background(version);
-        let language_label = self.control(w!("STATIC"), "", SS_RIGHT, 0, id::NONE);
-        subclass(language_label, on_text);
-        self.translated(language_label, "Language:");
-        self.on_background(language_label);
-        let language = self.combo(id::LANGUAGE);
-        let mut button = |text, id| {
-            let button = self.button(text, id);
-            self.on_background(button)
-        };
+        let nav = Page::ALL.map(|page| self.button(page.title(), id::PAGE + page as u16));
+        let sidebar = [title, version].into_iter().chain(nav);
+        self.groups.on_sidebar.extend(sidebar);
+        self.parent = content;
         TitleBar {
             title,
             version,
-            language_label,
-            language,
-            diagnostics: button("Diagnostics", id::DIAGNOSTICS),
-            reload: button("Reload", id::RELOAD),
+            nav,
+            nav_tips: nav.map(|button| Tooltip::new(button, self.instance)),
+        }
+    }
+
+    fn settings_controls(&mut self) -> SettingsControls {
+        self.section = Some(Section::Settings);
+        SettingsControls {
+            language_row: self.row("Language:"),
+            language: self.combo(id::LANGUAGE),
+            reset_row: self.row("Reset all options"),
+            reset: self.button("Reset", id::RESET),
+            reload_row: self.row("Restart the trainer"),
+            reload: self.button("Reload", id::RELOAD),
+            diagnostics_row: self.row("Write a file for problem reports"),
+            diagnostics: self.button("Diagnostics", id::DIAGNOSTICS),
         }
     }
 
     fn inventory_controls(&mut self) -> InventoryControls {
+        self.section = Some(Section::Inventories);
         InventoryControls {
             inventories_title: self.card_title("Inventories and storage"),
             inventory_search: self.search(id::INVENTORY_SEARCH, id::CLEAR_INVENTORY_SEARCH),
@@ -463,40 +547,65 @@ impl Builder<'_> {
     }
 
     fn world_controls(&mut self) -> WorldControls {
-        self.section = Some(Section::World);
-        let theme = self.theme;
         let count = self.settings.int(key::SPAWN_COUNT, DEFAULT_SPAWN);
         let count = count.clamp(1, MAX_SPAWN).to_string();
-        let controls = WorldControls {
-            machine_title: self.heading("Machine", &theme.bold),
-            machine_hint: self.hint("Repairs all damaged parts without using material."),
-            machine: self.button("Repair machine", id::REPAIR_MACHINE),
-            zombies_title: self.heading("Zombies", &theme.bold),
-            zombies_hint: self.hint("Kills all zombies nearby and credits them to you."),
-            kill_all: self.button("Kill all zombies", id::KILL_ALL),
-            zombie_types: std::array::from_fn(|index| self.zombie_type(index)),
-            spawn_label: self.label("Number:"),
-            spawn_count: self.edit(&count, ES_NUMBER | ES_CENTER, id::SPAWN_COUNT),
-            spawn: self.button("Spawn zombies", id::SPAWN),
-            time_label: self.label("Time of day:"),
-            times: [("Day", id::DAY), ("Dusk", id::DUSK), ("Night", id::NIGHT)]
-                .map(|(text, id)| self.button(text, id)),
-            middle: self.check("To the middle", id::MIDDLE),
-        };
-        controls.spawn_count.send_number(EM_SETLIMITTEXT, 3, 0);
-        let is_middle = self.settings.flag(key::TIME_MIDDLE, false);
-        controls.middle.set_checked(is_middle);
-        controls
+        self.section = Some(Section::Condition);
+        let machine_row = self.row_with_hint(
+            "Repair machine",
+            "Repairs all damaged parts without using material.",
+        );
+        let machine = self.button("Repair", id::REPAIR_MACHINE);
+        self.section = Some(Section::Nearby);
+        let kill_row = self.row_with_hint(
+            "Kill all zombies",
+            "Kills all zombies nearby and credits them to you.",
+        );
+        let kill_all = self.button("Kill all", id::KILL_ALL);
+        self.section = Some(Section::Spawn);
+        let zombie_types = std::array::from_fn(|index| self.zombie_type(index));
+        let spawn_row = self.row("Number:");
+        let spawn_count = self.edit(&count, ES_NUMBER | ES_CENTER, id::SPAWN_COUNT);
+        spawn_count.send_number(EM_SETLIMITTEXT, 3, 0);
+        let spawn_steps = self.steps(id::SPAWN_STEP);
+        let spawn = self.button("Spawn zombies", id::SPAWN);
+        self.section = Some(Section::World);
+        let time = self.row("Time of day:");
+        let times = [("Day", id::DAY), ("Dusk", id::DUSK), ("Night", id::NIGHT)]
+            .map(|(text, id)| self.button(text, id));
+        let middle = self.check("Start in the middle", id::MIDDLE);
+        middle.set_checked(self.settings.flag(key::TIME_MIDDLE, false));
+        WorldControls {
+            machine_row,
+            machine,
+            kill_row,
+            kill_all,
+            zombie_types,
+            spawn_row,
+            spawn_count,
+            spawn_steps,
+            spawn,
+            time,
+            times,
+            middle,
+        }
     }
 
     fn player_controls(&mut self) -> PlayerControls {
-        self.section = Some(Section::Player);
+        self.section = Some(Section::Movement);
+        let teleport_row = self.row_with_hint(
+            "Teleport to the machine",
+            "Works like “Unstuck” in the menu of the game, after 5 seconds.",
+        );
+        let teleport = self.button("Teleport", id::TELEPORT);
+        self.section = Some(Section::Blueprints);
         PlayerControls {
-            teleport: self.button("Teleport to the machine", id::TELEPORT),
-            teleport_hint: self
-                .hint("Works like “Unstuck” in the menu of the game, after 5 seconds."),
-            blueprints: self.button("Unlock all blueprints", id::BLUEPRINTS),
-            blueprints_hint: self.hint("Permanently and for all players, only as host."),
+            teleport_row,
+            teleport,
+            blueprints_row: self.row_with_hint(
+                "Unlock all blueprints",
+                "Permanently and for all players, only as host.",
+            ),
+            blueprints: self.button("Unlock", id::BLUEPRINTS),
         }
     }
 
@@ -505,28 +614,34 @@ impl Builder<'_> {
         let id = id::OPTION + option.id as u16;
         let controls = match option.kind {
             Kind::Check => OptionControls {
-                label: None,
+                row: None,
                 field: self.check(option.label, id),
                 unit: None,
+                steps: None,
             },
             Kind::Number { unit, .. } => OptionControls {
-                label: Some(self.label(option.label)),
+                row: Some(self.row(option.label)),
                 field: {
                     let field = self.edit("", ES_CENTER, id);
                     field.send_number(EM_SETLIMITTEXT, 7, 0);
                     field
                 },
-                unit: Some(self.text(unit)),
+                unit: {
+                    let unit = self.text(if option.is_factor() { "×" } else { unit });
+                    Some(self.muted(unit))
+                },
+                steps: Some(self.steps(id::STEP + 2 * option.id as u16)),
             },
             Kind::Weather => {
-                let label = self.label(option.label);
+                let row = self.row(option.label);
                 let combo = self.combo(id);
                 // The texts follow with the language.
                 combo.fill(["", "", "", ""], 0);
                 OptionControls {
-                    label: Some(label),
+                    row: Some(row),
                     field: combo.0,
                     unit: None,
+                    steps: None,
                 }
             }
         };
@@ -537,20 +652,21 @@ impl Builder<'_> {
 
     fn status_bar(&mut self, bar: Window) -> StatusBar {
         let content = std::mem::replace(&mut self.parent, bar);
-        let controls = StatusBar {
-            status: self.text(""),
-            reset: self.button("Reset all options", id::RESET),
-        };
+        let style = SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS | SS_NOTIFY;
+        let status = self.control(w!("STATIC"), "", style, 0, id::STATUS);
+        subclass(status, on_status);
         self.parent = content;
-        controls
+        StatusBar {
+            status,
+            tip: Tooltip::new(status, self.instance),
+        }
     }
 }
 
 impl Controls {
     /// Creates everything in the order of the Tab key.
     pub fn create(
-        content: Window,
-        bar: Window,
+        [side, content, bar]: [Window; 3],
         instance: HINSTANCE,
         theme: &Theme,
         settings: &Settings,
@@ -564,22 +680,25 @@ impl Controls {
             groups: Groups::default(),
         };
         let b = &mut builder;
-        let title = b.title_bar();
+        let title = b.title_bar(side);
         let notice = b.label(
             "You are not the host of this game. The greyed out options only work for the host.",
         );
-        let inventories = b.inventory_controls();
+        let heads = Page::ALL.map(|page| {
+            let head = b.drawn(page.title(), 0);
+            b.on_background(head)
+        });
         let bar = b.status_bar(bar);
-        let world = b.world_controls();
-        let player = b.player_controls();
+        let titles = std::array::from_fn(|index| {
+            let mut sections = Page::ALL.iter().flat_map(|page| page.sections());
+            b.section_title(*sections.nth(index)?)
+        });
+        let inventories = b.inventory_controls();
         let options = std::array::from_fn(|index| b.option(&OPTIONS[index]));
+        let player = b.player_controls();
+        let world = b.world_controls();
         let activity = b.activity();
-        b.section = None;
-        let heads = [
-            b.button("Player and weapons", id::SECTION_PLAYER),
-            b.button("Machine, zombies and time", id::SECTION_WORLD),
-            b.button("Activity", id::SECTION_ACTIVITY),
-        ];
+        let settings = b.settings_controls();
         Self {
             title,
             notice,
@@ -589,6 +708,8 @@ impl Controls {
             options,
             activity,
             heads,
+            titles,
+            settings,
             bar,
             groups: builder.groups,
         }
@@ -596,11 +717,5 @@ impl Controls {
 
     pub fn options(&self) -> impl Iterator<Item = (&'static OptionInfo, &OptionControls)> {
         OPTIONS.iter().zip(&self.options)
-    }
-
-    pub fn option(&self, id: Id) -> Option<&OptionControls> {
-        self.options()
-            .find(|(option, _)| option.id == id)
-            .map(|(_, controls)| controls)
     }
 }

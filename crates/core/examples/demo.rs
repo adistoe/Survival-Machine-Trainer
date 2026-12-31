@@ -174,7 +174,14 @@ unsafe extern "C" fn refuse(_: unsafe extern "C" fn(*mut c_void), _: *mut c_void
 fn prepare(folder: &Path, language: &str) -> std::io::Result<LoaderApi> {
     let settings = folder.join("Survival Machine Trainer");
     fs::create_dir_all(&settings)?;
-    let text = format!("[Settings]\r\nGameLanguage={language}\r\n");
+    // Pages by their numbers, such as `PAGE=0 PINNED=13`
+    let page = env::var("PAGE").unwrap_or_default();
+    let pinned: String = env::var("PINNED")
+        .unwrap_or_default()
+        .chars()
+        .map(|number| format!("Pinned{number}=1\r\n"))
+        .collect();
+    let text = format!("[Settings]\r\nGameLanguage={language}\r\nPage={page}\r\n{pinned}");
     fs::write(settings.join("SMTrainer.ini"), text)?;
     let mut api = LoaderApi::new();
     api.version = LOADER_API_VERSION;
