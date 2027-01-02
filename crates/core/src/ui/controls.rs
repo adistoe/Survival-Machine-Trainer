@@ -91,6 +91,9 @@ pub struct TitleBar {
     pub nav: [Window; Page::COUNT],
     /// Explain the pins
     pub nav_tips: [Tooltip; Page::COUNT],
+    /// Below the pages, shown to guests
+    pub notice: Window,
+    pub notice_tip: Tooltip,
 }
 
 /// The left part of a row in a card.
@@ -258,8 +261,6 @@ pub struct Groups {
 
 pub struct Controls {
     pub title: TitleBar,
-    /// Shown to guests
-    pub notice: Window,
     pub inventories: InventoryControls,
     pub world: WorldControls,
     pub player: PlayerControls,
@@ -484,7 +485,10 @@ impl Builder<'_> {
         let version = self.text(&format!("Trainer {VERSION}"));
         self.muted(version);
         let nav = Page::ALL.map(|page| self.button(page.title(), id::PAGE + page as u16));
-        let sidebar = [title, version].into_iter().chain(nav);
+        // Without this style, the mouse would not reach it.
+        let notice = self.drawn("You are not the host", SS_NOTIFY);
+        notice.set_visible(false);
+        let sidebar = [title, version, notice].into_iter().chain(nav);
         self.groups.on_sidebar.extend(sidebar);
         self.parent = content;
         TitleBar {
@@ -492,6 +496,8 @@ impl Builder<'_> {
             version,
             nav,
             nav_tips: nav.map(|button| Tooltip::new(button, self.instance)),
+            notice,
+            notice_tip: Tooltip::wrapped(notice, self.instance, self.theme.scale(360)),
         }
     }
 
@@ -681,9 +687,6 @@ impl Controls {
         };
         let b = &mut builder;
         let title = b.title_bar(side);
-        let notice = b.label(
-            "You are not the host of this game. The greyed out options only work for the host.",
-        );
         let heads = Page::ALL.map(|page| {
             let head = b.drawn(page.title(), 0);
             b.on_background(head)
@@ -701,7 +704,6 @@ impl Controls {
         let settings = b.settings_controls();
         Self {
             title,
-            notice,
             inventories,
             world,
             player,

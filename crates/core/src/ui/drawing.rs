@@ -73,14 +73,9 @@ impl Ui {
     }
 
     fn paint_card(&self, canvas: Canvas, card: &Card) {
-        let (fill, border) = if card.is_notice {
-            (&self.theme.notice, theme::ACCENT_DOWN)
-        } else {
-            (&self.theme.card, theme::LINE)
-        };
-        canvas.fill(card.rect, fill);
-        canvas.frame(card.rect, &Object::brush(border));
-        if card.is_notice || card.head == 0 {
+        canvas.fill(card.rect, &self.theme.card);
+        canvas.frame(card.rect, &Object::brush(theme::LINE));
+        if card.head == 0 {
             return;
         }
         let mut head = shrink(card.rect, 1, 1);
@@ -109,6 +104,8 @@ impl Ui {
             self.draw_page_title(canvas, rect, Page::ALL[page]);
         } else if control == self.controls.title.title {
             self.draw_title(canvas, rect);
+        } else if control == self.controls.title.notice {
+            self.draw_notice(canvas, rect);
         } else {
             self.draw_info(canvas, rect, control);
         }
@@ -206,6 +203,36 @@ impl Ui {
         canvas.text_in(area, t(page.title()), format | DT_END_ELLIPSIS);
     }
 
+    /// Tells guests that some options are locked.
+    fn draw_notice(&self, canvas: Canvas, rect: RECT) {
+        canvas.fill(rect, &self.theme.sidebar);
+        canvas.frame(rect, &Object::brush(theme::BORDER));
+        canvas.set_transparent();
+        canvas.set_text_color(theme::TEXT);
+        let format = DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX;
+        let mut area = shrink(rect, self.s(12), self.s(7));
+        {
+            let _font = canvas.select(&self.theme.icons);
+            canvas.text_in(area, INFO, format);
+        }
+        area.left += self.s(26);
+        area.right = rect.right - self.s(4);
+        let middle = i32::midpoint(area.top, area.bottom);
+        let format = format | DT_END_ELLIPSIS;
+        let _font = canvas.select(&self.theme.font);
+        let upper = RECT {
+            bottom: middle,
+            ..area
+        };
+        canvas.text_in(upper, t("You are not the host"), format);
+        canvas.set_text_color(theme::MUTED);
+        let lower = RECT {
+            top: middle,
+            ..area
+        };
+        canvas.text_in(lower, t("Limited options"), format);
+    }
+
     /// The part of a page button that pins it.
     fn pin_rect(&self, button: Window) -> RECT {
         let rect = button.client_rect();
@@ -215,7 +242,7 @@ impl Ui {
         }
     }
 
-    /// Gives the icons and the pins their explanations.
+    /// Gives the icons, the pins and the notice their explanations.
     pub fn show_hints(&self) {
         for (hint, tip) in &self.controls.groups.hints {
             tip.set(&hint.text(), hint.client_rect());
@@ -225,6 +252,10 @@ impl Ui {
             let text = t("Keep this page open (Shift+click)");
             tip.set(text, self.pin_rect(*button));
         }
+        let text = t(
+            "The greyed out options only work for the host of the game. Your settings are kept and apply again when you are the host.",
+        );
+        bar.notice_tip.set(text, bar.notice.client_rect());
     }
 
     /// The name of the game, with one word in the accent color like in the logo of the game.

@@ -21,9 +21,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     BM_GETCHECK, BM_SETCHECK, DestroyWindow, GetClientRect, GetWindowRect, GetWindowTextLengthW,
     GetWindowTextW, IDYES, IsIconic, IsWindowVisible, IsZoomed, KillTimer, MB_ICONQUESTION,
     MB_YESNO, MESSAGEBOX_RESULT, MESSAGEBOX_STYLE, MessageBoxW, MoveWindow, PostMessageW,
-    SHOW_WINDOW_CMD, SW_INVALIDATE, SW_SCROLLCHILDREN, ScrollWindowEx, SendMessageW,
-    SetForegroundWindow, SetTimer, SetWindowTextW, ShowWindow, UISF_HIDEFOCUS, WM_GETFONT,
-    WM_QUERYUISTATE, WM_SETFONT, WM_SETREDRAW,
+    SHOW_WINDOW_CMD, SW_HIDE, SW_INVALIDATE, SW_SCROLLCHILDREN, SW_SHOW, ScrollWindowEx,
+    SendMessageW, SetForegroundWindow, SetTimer, SetWindowTextW, ShowWindow, UISF_HIDEFOCUS,
+    WM_GETFONT, WM_QUERYUISTATE, WM_SETFONT, WM_SETREDRAW,
 };
 
 /// A handle of a window or control. The functions do nothing if the window is gone.
@@ -142,6 +142,10 @@ impl Window {
     pub fn show(self, command: SHOW_WINDOW_CMD) {
         // SAFETY: Works with any handle.
         unsafe { ShowWindow(self.0, command) };
+    }
+
+    pub fn set_visible(self, on: bool) {
+        self.show(if on { SW_SHOW } else { SW_HIDE });
     }
 
     pub fn is_visible(self) -> bool {

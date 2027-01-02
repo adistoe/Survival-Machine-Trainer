@@ -30,7 +30,6 @@ pub struct Card {
     pub rect: RECT,
     /// The height of the title row, 0 without one
     pub head: i32,
-    pub is_notice: bool,
 }
 
 pub struct Layout {
@@ -387,7 +386,6 @@ impl<'a> Arrangement<'a> {
             y: top + self.s(8),
             width: self.panel - 2 * margin,
         };
-        area.y = self.notice(area);
         let columns = if area.width >= self.s(TWO_COLUMNS) {
             2
         } else {
@@ -413,25 +411,7 @@ impl<'a> Arrangement<'a> {
         area.y - top
     }
 
-    /// Tells guests why something is greyed out.
-    fn notice(&self, area: Area) -> i32 {
-        let notice = self.ui.controls.notice;
-        if self.ui.options.guest.get().is_none() {
-            self.hide(notice);
-            return area.y;
-        }
-        let bottom = area.y + self.s(28);
-        self.card(area, bottom, 0, true);
-        self.text(
-            notice,
-            area.x + self.side,
-            area.y,
-            area.width - 2 * self.side,
-        );
-        bottom + self.s(4)
-    }
-
-    fn card(&self, area: Area, bottom: i32, head: i32, is_notice: bool) {
+    fn card(&self, area: Area, bottom: i32, head: i32) {
         self.cards.borrow_mut().push(Card {
             rect: RECT {
                 left: area.x,
@@ -440,7 +420,6 @@ impl<'a> Arrangement<'a> {
                 bottom,
             },
             head,
-            is_notice,
         });
     }
 
@@ -475,7 +454,7 @@ impl<'a> Arrangement<'a> {
         };
         self.fill(section, &mut rows);
         let bottom = rows.bottom() + self.s(2);
-        self.card(area, bottom, 0, false);
+        self.card(area, bottom, 0);
         bottom + self.s(CARD_GAP)
     }
 
@@ -534,7 +513,7 @@ impl<'a> Arrangement<'a> {
             list.set_column_width(1, width - time - scroll_bar - self.s(2));
         }
         let bottom = area.y + height + self.s(4);
-        self.card(area, bottom, 0, false);
+        self.card(area, bottom, 0);
         bottom + self.s(CARD_GAP)
     }
 
@@ -542,7 +521,7 @@ impl<'a> Arrangement<'a> {
     fn table_card(&self, area: Area, height: i32) -> i32 {
         let head = self.s(TABLE_HEAD);
         let bottom = area.y + head + height;
-        self.card(area, bottom, head, false);
+        self.card(area, bottom, head);
         bottom
     }
 
@@ -694,6 +673,10 @@ impl Ui {
             let y = self.s(70) + index * self.s(36);
             button.move_to(self.s(8), y, side - self.s(16), self.s(33));
         }
+        let y = self.s(70 + 12) + Page::COUNT as i32 * self.s(36);
+        bar.notice
+            .move_to(self.s(8), y, side - self.s(16), self.s(52));
+        bar.notice.set_visible(self.options.guest.get().is_some());
     }
 
     /// Only one table takes the free height, so that the whole content fits exactly.

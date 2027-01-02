@@ -25,7 +25,6 @@ pub const HEAD_HOT: COLORREF = rgb(39, 91, 98);
 pub const HEAD_DOWN: COLORREF = rgb(26, 63, 69);
 /// Input fields
 pub const FIELD: COLORREF = rgb(13, 28, 32);
-pub const NOTICE: COLORREF = rgb(92, 58, 18);
 pub const LINE: COLORREF = rgb(44, 82, 89);
 pub const BORDER: COLORREF = rgb(66, 113, 122);
 pub const BORDER_HOT: COLORREF = rgb(124, 195, 184);
@@ -66,7 +65,6 @@ pub struct Theme {
     pub card: Object,
     pub head: Object,
     pub field: Object,
-    pub notice: Object,
 }
 
 impl Theme {
@@ -112,7 +110,6 @@ impl Theme {
             card: Object::brush(CARD),
             head: Object::brush(HEAD),
             field: Object::brush(FIELD),
-            notice: Object::brush(NOTICE),
         }
     }
 

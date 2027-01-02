@@ -75,9 +75,11 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Delete item", "Item löschen"),
     (" active", " aktiv"),
     (
-        "You are not the host of this game. The greyed out options only work for the host.",
-        "Du bist nicht der Host dieses Spiels. Die ausgegrauten Optionen funktionieren nur für den Host.",
+        "The greyed out options only work for the host of the game. Your settings are kept and apply again when you are the host.",
+        "Die ausgegrauten Optionen funktionieren nur für den Host des Spiels. Deine Einstellungen bleiben erhalten und gelten wieder, wenn du der Host bist.",
     ),
+    ("You are not the host", "Du bist nicht der Host"),
+    ("Limited options", "Weniger Optionen"),
     ("God mode", "Gott-Modus"),
     ("Invisible to enemies", "Unsichtbar für Gegner"),
     ("Jump height ×", "Sprunghöhe ×"),

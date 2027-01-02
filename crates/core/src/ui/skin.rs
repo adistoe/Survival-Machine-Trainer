@@ -80,16 +80,8 @@ impl Ui {
     /// A label.
     fn draw_text(&self, canvas: Canvas, label: Window) {
         let groups = &self.controls.groups;
-        let is_notice = label == self.controls.notice;
         let rect = label.client_rect();
-        canvas.fill(
-            rect,
-            if is_notice {
-                &self.theme.notice
-            } else {
-                self.ground(label).1
-            },
-        );
+        canvas.fill(rect, self.ground(label).1);
         let _font = canvas.select_font(label.font());
         canvas.set_transparent();
         canvas.set_text_color(if !label.is_enabled() {
